@@ -3,8 +3,24 @@ Options -Indexes
 AddDefaultCharset UTF-8
 AddCharset UTF-8 .php .html .css .js
 
+# BẢO MẬT: các file này nằm trong thư mục web nhưng không ai được tải về.
+# .env chứa mật khẩu database, Gmail và khóa PayOS.
+<FilesMatch "(?i)(^\.|\.(sql|md|lock|log|ini|sh|bak|zip|dist|example)$|^composer\.json$)">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
+
+    # Chặn thư mục nội bộ và mọi thư mục/file bắt đầu bằng dấu chấm (.git, .env...)
+    RewriteRule (^|/)\.(?!well-known) - [F,L]
+    RewriteRule ^(application|system|vendor|database)(/|$) - [F,L]
 
     # Không rewrite nếu là file/thư mục thực
     RewriteCond %{REQUEST_FILENAME} !-f
