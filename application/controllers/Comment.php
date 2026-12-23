@@ -8,6 +8,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Comment extends MY_Controller {
 
+    protected $post_only = ['add', 'delete'];
+
     public function __construct() {
         parent::__construct();
         $this->load->model('Comment_model');
@@ -23,13 +25,26 @@ class Comment extends MY_Controller {
             return;
         }
 
-        $content = trim($this->input->post('content', TRUE));
+        $content = trim((string) $this->input->post('content', TRUE));
         $user_id = $this->session->userdata('user_id');
+
+        $this->load->model('Trade_model');
+        $post = $this->Trade_model->get_post_by_id($post_id);
+        if (!$post || !Trade_model::can_view($post, $user_id, $this->session->userdata('role'))) {
+            show_404();
+        }
+        // Mỗi bình luận gọi AI một lần nên phải giới hạn tốc độ
+        $this->load->library('rate_limiter');
+        if (mb_strlen($content, 'UTF-8') > 1000 || !$this->rate_limiter->allow('comment', $user_id, 10, 300)) {
+            $this->session->set_flashdata('error', 'Bình luận quá dài (tối đa 1000 ký tự) hoặc bạn gửi quá nhanh. Vui lòng thử lại sau!');
+            redirect('trade/detail/' . (int) $post_id);
+            return;
+        }
 
         // Kiểm tra nội dung rỗng
         if (empty($content)) {
             $this->session->set_flashdata('error', 'Nội dung bình luận không được để trống!');
-            redirect('trade/detail/' . $post_id);
+            redirect('trade/detail/' . (int) $post_id);
             return;
         }
 
@@ -62,7 +77,7 @@ class Comment extends MY_Controller {
             $this->session->set_flashdata('success', 'Đã đăng bình luận!');
         }
 
-        redirect('trade/detail/' . $post_id . '#comments');
+        redirect('trade/detail/' . (int) $post_id . '#comments');
     }
 
     // Xóa bình luận
@@ -77,11 +92,11 @@ class Comment extends MY_Controller {
 
         if (!$comment || ($comment['user_id'] != $user_id && $role !== 'admin')) {
             $this->session->set_flashdata('error', 'Bạn không có quyền xóa bình luận này!');
-            redirect('trade/detail/' . $post_id);
+            redirect('trade/detail/' . (int) $post_id);
             return;
         }
 
         $this->Comment_model->delete_comment($id);
-        redirect('trade/detail/' . $post_id . '#comments');
+        redirect('trade/detail/' . (int) $post_id . '#comments');
     }
 }

@@ -222,12 +222,12 @@
                                         </td>
                                         <td class="text-center">
                                             <div class="d-flex gap-1 justify-content-center">
-                                                <a href="<?= site_url('admin/resolve_report/' . $r['id'] . '/resolved') ?>" 
+                                                <a data-method="post" href="<?= site_url('admin/resolve_report/' . $r['id'] . '/resolved') ?>" 
                                                    class="btn btn-sm btn-success rounded-pill px-3 fw-bold" 
                                                    onclick="return confirm('Đánh dấu báo cáo #<?= $r['id'] ?> này là ĐÃ GIẢI QUYẾT?');">
                                                     <i class="fas fa-check me-1"></i>Xử lý xong
                                                 </a>
-                                                <a href="<?= site_url('admin/resolve_report/' . $r['id'] . '/dismissed') ?>" 
+                                                <a data-method="post" href="<?= site_url('admin/resolve_report/' . $r['id'] . '/dismissed') ?>" 
                                                    class="btn btn-sm btn-outline-secondary rounded-pill px-3 fw-bold" 
                                                    onclick="return confirm('Bác bỏ báo cáo #<?= $r['id'] ?> này (không xử lý)?');">
                                                     <i class="fas fa-ban me-1"></i>Bác bỏ

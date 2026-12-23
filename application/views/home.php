@@ -74,7 +74,7 @@
                     </button>
                     <?php foreach($visible_cats as $cat): ?>
                         <button type="button" class="cat-filter-btn" data-cat-id="<?= $cat['id'] ?>">
-                            <i class="<?= $cat['icon'] ?> me-1"></i> <?= $cat['category_name'] ?>
+                            <i class="<?= htmlspecialchars($cat['icon']) ?> me-1"></i> <?= htmlspecialchars($cat['category_name']) ?>
                         </button>
                     <?php endforeach; ?>
                 </div>
@@ -93,8 +93,8 @@
                                 <li>
                                     <button type="button" class="dropdown-item cat-filter-btn custom-dd-btn gap-2" 
                                             data-cat-id="<?= $cat['id'] ?>">
-                                        <i class="<?= $cat['icon'] ?> text-center text-primary-mid" style="width: 18px; font-size:0.85rem;"></i>
-                                        <span class="fw-bold"><?= $cat['category_name'] ?></span>
+                                        <i class="<?= htmlspecialchars($cat['icon']) ?> text-center text-primary-mid" style="width: 18px; font-size:0.85rem;"></i>
+                                        <span class="fw-bold"><?= htmlspecialchars($cat['category_name']) ?></span>
                                     </button>
                                 </li>
                             <?php endforeach; ?>
@@ -522,7 +522,7 @@
         // Vẽ HTML từ dữ liệu JSON trả về
         bookList.innerHTML = result.data.map(function (post) {
             const isSold  = post.status === 'sold';
-            const imgSrc  = post.image_url ? BASE_URL + post.image_url : DEFAULT_IMG;
+            const imgSrc  = post.image_url ? escapeHtml(BASE_URL + post.image_url) : DEFAULT_IMG;
             const price   = Number(post.price).toLocaleString('vi-VN') + 'đ';
             const date    = new Date(post.created_at).toLocaleDateString('vi-VN');
             const rating  = parseFloat(post.avg_rating) > 0
@@ -539,7 +539,7 @@
                     '</a>' +
                     '<div class="p-3 d-flex flex-column flex-grow-1">' +
                         '<div class="d-flex align-items-center justify-content-between mb-2 gap-1 flex-wrap">' +
-                            '<span class="badge-cat"><i class="' + (post.cat_icon || 'fas fa-book') + '"></i> ' + escapeHtml(post.category_name || '') + '</span>' +
+                            '<span class="badge-cat"><i class="' + escapeHtml(post.cat_icon || 'fas fa-book') + '"></i> ' + escapeHtml(post.category_name || '') + '</span>' +
                             (isSold
                                 ? '<span class="status-badge-sold"><i class="fas fa-lock" style="font-size:10px"></i> Đã Pass</span>'
                                 : '<span class="status-badge-avail"><i class="fas fa-circle" style="font-size:6px"></i> Còn ' + post.quantity + ' cuốn</span>') +
@@ -568,7 +568,7 @@
                                           '<i class="fas fa-pen"></i>' +
                                       '</a>'
                                     : '') +
-                                '<a href="javascript:void(0)" onclick="window.openDirectChat(' + post.user_id + ', \'' + escapeHtml(post.full_name || post.username || '').replace(/'/g, "\\'") + '\', \'' + escapeHtml(post.avatar ? (post.avatar.startsWith('http') ? post.avatar : BASE_URL + post.avatar) : '') + '\')" class="btn btn-sm btn-primary-hcmue rounded-3" style="font-size:0.75rem;" title="Nhắn tin">' +
+                                '<a href="javascript:void(0)" data-chat-id="' + parseInt(post.user_id, 10) + '" data-chat-name="' + escapeHtml(post.full_name || post.username || '') + '" data-chat-avatar="' + escapeHtml(post.avatar ? BASE_URL + post.avatar : '') + '" onclick="window.openDirectChat(+this.dataset.chatId, this.dataset.chatName, this.dataset.chatAvatar)" class="btn btn-sm btn-primary-hcmue rounded-3" style="font-size:0.75rem;" title="Nhắn tin">' +
                                     '<i class="fas fa-comment"></i>' +
                                 '</a>' +
                             '</div>' +
@@ -833,12 +833,12 @@
         historySection.classList.remove('d-none');
 
         historyListEl.innerHTML = history.map(item => `
-            <div class="suggestion-item d-flex align-items-center justify-content-between py-2 px-3 rounded-2" onclick="selectSuggestion('${item.replace(/'/g, "\\'")}')">
+            <div class="suggestion-item d-flex align-items-center justify-content-between py-2 px-3 rounded-2" data-q="${escapeHtml(item)}" onclick="selectSuggestion(this.dataset.q)">
                 <div class="d-flex align-items-center gap-2">
                     <i class="far fa-clock text-muted" style="font-size:0.75rem;"></i>
                     <span>${escapeHtml(item)}</span>
                 </div>
-                <button type="button" class="btn btn-link p-0 text-muted" onclick="deleteHistoryItem(event, '${item.replace(/'/g, "\\'")}')">
+                <button type="button" class="btn btn-link p-0 text-muted" data-q="${escapeHtml(item)}" onclick="deleteHistoryItem(event, this.dataset.q)">
                     <i class="fas fa-times" style="font-size:0.75rem;"></i>
                 </button>
             </div>
@@ -884,7 +884,7 @@
         suggestionsDropdown.classList.remove('d-none');
 
         suggestionsListEl.innerHTML = matched.map(b => `
-            <div class="suggestion-item d-flex align-items-center gap-2 py-2 px-3 rounded-2" onclick="selectSuggestion('${b.title.replace(/'/g, "\\'")}')">
+            <div class="suggestion-item d-flex align-items-center gap-2 py-2 px-3 rounded-2" data-q="${escapeHtml(b.title)}" onclick="selectSuggestion(this.dataset.q)">
                 <i class="fas fa-search text-primary-mid" style="font-size:0.75rem;"></i>
                 <div class="text-truncate fw-medium" style="max-width: 90%;">${escapeHtml(b.title)}</div>
             </div>

@@ -31,7 +31,7 @@ $user_id   = $this->session->userdata('user_id');
                     <h1 style="font-size:1.4rem;font-weight:800;color:var(--text-dark);margin:0;letter-spacing:-0.5px;">
                         <?= htmlspecialchars($seller['full_name']) ?>
                     </h1>
-                    <span class="text-muted" style="font-size:0.85rem;">@<?= $seller['username'] ?></span>
+                    <span class="text-muted" style="font-size:0.85rem;">@<?= htmlspecialchars($seller['username']) ?></span>
                     <?php if ($seller['role'] === 'admin'): ?>
                         <span class="ms-2" style="background:var(--accent-pale);color:var(--accent-dark);font-size:0.72rem;font-weight:700;padding:2px 10px;border-radius:20px;">ADMIN</span>
                     <?php endif; ?>
@@ -45,7 +45,7 @@ $user_id   = $this->session->userdata('user_id');
                             $seller_avatar = base_url($seller['avatar']);
                         }
                         ?>
-                        <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $seller['id'] ?>, '<?= htmlspecialchars($seller['full_name'], ENT_QUOTES) ?>', '<?= $seller_avatar ?>')"
+                        <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $seller['id'] ?>, <?= js_arg($seller['full_name']) ?>, <?= js_arg($seller_avatar) ?>)"
                            class="btn btn-primary-hcmue rounded-3 px-3 py-2" style="font-size:0.85rem;">
                             <i class="fas fa-comment-dots me-1"></i>Nhắn tin
                         </a>
@@ -108,7 +108,7 @@ $user_id   = $this->session->userdata('user_id');
                                  onerror="this.src='<?= base_url('assets/images/default_book.jpg') ?>';">
                         </a>
                         <div class="p-3">
-                            <span class="badge-cat mb-2 d-inline-block"><i class="<?= $p['cat_icon'] ?? 'fas fa-book' ?>"></i> <?= $p['category_name'] ?></span>
+                            <span class="badge-cat mb-2 d-inline-block"><i class="<?= htmlspecialchars($p['cat_icon'] ?? 'fas fa-book') ?>"></i> <?= htmlspecialchars($p['category_name']) ?></span>
                             <a href="<?= site_url('trade/detail/' . $p['id']) ?>"
                                class="d-block fw-bold text-dark text-decoration-none mb-1"
                                style="font-size:0.9rem;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
@@ -152,7 +152,7 @@ $user_id   = $this->session->userdata('user_id');
                         <div class="p-3">
                             <span class="status-badge-sold mb-2 d-inline-flex"><i class="fas fa-lock" style="font-size:10px;"></i> Đã Pass</span>
                             <div class="fw-bold text-dark mb-1" style="font-size:0.88rem;"><?= htmlspecialchars(mb_strimwidth($p['title'], 0, 60, '...')) ?></div>
-                            <div class="text-muted" style="font-size:0.78rem;"><?= $p['category_name'] ?></div>
+                            <div class="text-muted" style="font-size:0.78rem;"><?= htmlspecialchars($p['category_name']) ?></div>
                         </div>
                     </div>
                 </div>

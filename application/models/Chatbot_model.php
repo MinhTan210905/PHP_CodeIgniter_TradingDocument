@@ -4,12 +4,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 class Chatbot_model extends CI_Model {
 
     // Sử dụng gemini-3.5-flash theo hệ thống
-    private $api_url_base = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=";
+    private $api_url_base = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent";
     private $api_key = "";
 
     public function __construct() {
         parent::__construct();
-        $this->api_key = getenv('GEMINI_API_KEY') ?: (isset($_ENV['GEMINI_API_KEY']) ? $_ENV['GEMINI_API_KEY'] : '');
+        $this->api_key = env_value('GEMINI_API_KEY');
     }
 
     public function ask($message) {
@@ -38,7 +38,7 @@ Hãy trả lời câu hỏi của người dùng một cách chính xác dựa t
 
         $full_prompt = $system_instruction . "\n\nNgười dùng hỏi: \"" . $message . "\"\n\nHãy trả lời thật tự nhiên và hữu ích.";
 
-        $payload = json_encode([
+        $payload = [
             'contents' => [
                 [
                     'parts' => [
@@ -48,33 +48,19 @@ Hãy trả lời câu hỏi của người dùng một cách chính xác dựa t
             ],
             'generationConfig' => [
                 'temperature' => 0.6,
-                'maxOutputTokens' => 8000
+                'maxOutputTokens' => 1000
             ]
-        ]);
+        ];
 
-        $url = $this->api_url_base . $this->api_url_clean_token($this->api_key);
-        $ch = curl_init($url);
+        // Khóa gửi trong header chứ không gắn vào URL, vì URL hay bị ghi vào file log
+        $res = http_json('POST', $this->api_url_base, ['x-goog-api-key: ' . $this->api_key], $payload, 15);
 
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            "Content-Type: application/json"
-        ]);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
-
-        $response = curl_exec($ch);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($err) {
-            log_message('error', 'Chatbot cURL Error: ' . $err);
-            return ['error' => 'Lỗi kết nối đến máy chủ AI: ' . $err];
+        if ($res['error'] !== '') {
+            log_message('error', 'Chatbot cURL Error: ' . $res['error']);
+            return ['error' => 'Không kết nối được đến máy chủ AI. Vui lòng thử lại sau.'];
         }
 
-        $result = json_decode($response, true);
+        $result = $res['data'];
 
         if (isset($result['error'])) {
             $err_msg = isset($result['error']['message']) ? $result['error']['message'] : 'Unknown error';
@@ -122,7 +108,8 @@ Hãy trả lời câu hỏi của người dùng một cách chính xác dựa t
         $reply_html = preg_replace('/<\/ul>(\s*)<ul>/', '$1', $reply_html); // Gộp các danh sách liền kề
 
         // Liên kết (Links)
-        $reply_html = preg_replace('/\[(.*?)\]\((.*?)\)/', '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>', $reply_html);
+        // Chỉ nhận http/https: link dạng [x](javascript:...) sẽ chạy code khi bấm
+        $reply_html = preg_replace('/\[([^\[\]]+)\]\((https?:\/\/[^\s)]+)\)/i', '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>', $reply_html);
 
         // Xuống dòng
         $reply_html = nl2br(trim($reply_html));
@@ -133,7 +120,4 @@ Hãy trả lời câu hỏi của người dùng một cách chính xác dựa t
         return ['reply' => $reply_html];
     }
 
-    private function api_url_clean_token($token) {
-        return trim(str_replace(['"', "'"], '', $token));
-    }
 }

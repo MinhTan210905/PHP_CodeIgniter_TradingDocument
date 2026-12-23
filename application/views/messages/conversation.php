@@ -13,7 +13,7 @@
             </div>
             <div>
                 <div class="fw-bold" style="font-size:0.95rem;"><?= htmlspecialchars($other_user['full_name'] ?: $other_user['username']) ?></div>
-                <div class="text-muted" style="font-size:0.75rem;">@<?= $other_user['username'] ?></div>
+                <div class="text-muted" style="font-size:0.75rem;">@<?= htmlspecialchars($other_user['username']) ?></div>
             </div>
         </a>
     </div>
@@ -168,7 +168,7 @@
     <!-- Form gửi tin nhắn -->
     <form action="<?= site_url('message/send') ?>" method="POST" id="chatForm" class="d-flex gap-2 align-items-end">
         <input type="hidden" name="receiver_id" value="<?= $other_user['id'] ?>">
-        <input type="hidden" name="post_id" value="<?= $this->input->get('post_id') ?>">
+        <input type="hidden" name="post_id" value="<?= (int) $this->input->get('post_id') ?: '' ?>">
         
         <button type="button" class="btn btn-light px-3 py-3" style="border-radius:16px; border:1.5px solid #E5E9F2; color:var(--hcmue-blue); flex-shrink:0;" data-bs-toggle="modal" data-bs-target="#meetupModal" title="Lên lịch hẹn gặp">
             <i class="fas fa-calendar-alt"></i>
@@ -197,7 +197,7 @@
                 <div class="modal-body p-4">
                     <input type="hidden" name="<?= $this->security->get_csrf_token_name(); ?>" value="<?= $this->security->get_csrf_hash(); ?>">
                     <input type="hidden" name="receiver_id" value="<?= $other_user['id'] ?>">
-                    <input type="hidden" name="post_id" value="<?= $this->input->get('post_id') ?>">
+                    <input type="hidden" name="post_id" value="<?= (int) $this->input->get('post_id') ?: '' ?>">
                     
                     <div class="alert alert-info rounded-3" style="font-size:0.85rem; background:#E8F0FD; border:none; color:var(--hcmue-blue);">
                         <i class="fas fa-info-circle me-1"></i> Tính năng này giúp hai bên thống nhất thời gian và địa điểm giao nhận sách trong khuôn viên trường.
@@ -467,13 +467,7 @@ chatForm.addEventListener('submit', function(e) {
     // Xóa input ngay lập tức để tạo cảm giác phản hồi nhanh
     msgInput.value = '';
     
-    fetch(`${siteUrl}message/send_ajax`, {
-        method: 'POST',
-        body: formData,
-        headers: {
-            'X-Requested-With': 'XMLHttpRequest'
-        }
-    })
+    postForm(`${siteUrl}message/send_ajax`, formData)
     .then(res => res.json())
     .then(data => {
         if (data.status === 'ok') {
@@ -524,11 +518,10 @@ function pollMessages() {
 
 // KHỞI TẠO PUSHER CHANNELS (REAL-TIME CHAT)
 try {
-    if (typeof globalPusher !== 'undefined' && globalPusher !== null) {
-        const pusher = globalPusher;
+    if (typeof myPusherChannel !== 'undefined' && myPusherChannel !== null) {
 
-    // Đăng ký lắng nghe kênh chat riêng của User hiện tại
-    const channel = pusher.subscribe('chat-channel-' + currentUserId);
+    // Lắng nghe kênh riêng tư của User hiện tại
+    const channel = myPusherChannel;
 
     channel.bind('new-message', function(data) {
         if (data && data.message) {
@@ -548,9 +541,7 @@ try {
                 }
 
                 // Tự động đánh dấu đã đọc ngầm bằng AJAX
-                fetch(`${siteUrl}message/mark_read_ajax/${otherUserId}`, {
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                }).catch(err => console.warn('Lỗi đánh dấu đã đọc:', err));
+                postForm(`${siteUrl}message/mark_read_ajax/${otherUserId}`).catch(err => console.warn('Lỗi đánh dấu đã đọc:', err));
             }
         }
     });
@@ -567,6 +558,7 @@ try {
         }
     });
     console.log('Pusher Channels đã kết nối và sẵn sàng nhận tin nhắn thời gian thực!');
+    }
 } catch (e) {
     console.warn('Lỗi kết nối Pusher WebSocket:', e);
 }
@@ -651,14 +643,7 @@ window.respondMeetup = function(msgId, action) {
         if (buttonsContainer) buttonsContainer.style.opacity = '0.5';
     }
 
-    const csrfName = '<?= $this->security->get_csrf_token_name(); ?>';
-    const csrfHash = '<?= $this->security->get_csrf_hash(); ?>';
-    
-    fetch(`${siteUrl}message/respond_meetup_ajax`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
-        body: `message_id=${msgId}&action=${action}&${csrfName}=${csrfHash}`
-    })
+    postForm(`${siteUrl}message/respond_meetup_ajax`, { message_id: msgId, action: action })
     .then(res => res.json())
     .then(data => {
         if (data.status !== 'ok') {
