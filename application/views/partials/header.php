@@ -13,24 +13,37 @@ header('Content-Type: text/html; charset=UTF-8');
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HCMUE BookSwap | Trao Đổi Tài Liệu Sinh Viên Sư Phạm</title>
     <meta name="description" content="Nền tảng trao đổi sách và tài liệu học tập dành cho sinh viên HCMUE - Đại học Sư phạm TP.HCM">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Thư viện quét mã vạch ISBN qua Camera -->
-    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
     <!-- Thư viện Pusher JS (Real-time Chat & Orders) -->
     <script src="https://js.pusher.com/8.0.1/pusher.min.js"></script>
     <link rel="icon" type="image/png" href="<?= base_url('assets/images/logo_hcmue.png') ?>">
+    <meta name="csrf-token" data-name="<?= $this->security->get_csrf_token_name() ?>" content="<?= $this->security->get_csrf_hash() ?>">
+    <script src="<?= base_url('assets/js/app-security.js?v=1') ?>"></script>
+    <?php
+    $CI_rt =& get_instance();
+    $CI_rt->load->library('realtime');
+    ?>
     <script>
-        // Global Pusher Instance
+        // Global Pusher Instance. Kênh riêng tư: mỗi lần kết nối phải được máy chủ ký xác nhận.
         var globalPusher = null;
-        <?php if ($this->session->userdata('logged_in')): ?>
-        const pusherAppKey = '430b3850d19e9367913c'; // Từ conversation.php
-        const pusherCluster = 'ap1';
-        globalPusher = new Pusher(pusherAppKey, {
-            cluster: pusherCluster,
-            forceTLS: true
-        });
+        var myPusherChannel = null;
+        <?php if ($this->session->userdata('logged_in') && $CI_rt->realtime->is_configured()): ?>
+        if (typeof Pusher !== 'undefined') {
+            globalPusher = new Pusher(<?= json_encode($CI_rt->realtime->key()) ?>, {
+                cluster: <?= json_encode($CI_rt->realtime->cluster()) ?>,
+                forceTLS: true,
+                channelAuthorization: {
+                    endpoint: <?= json_encode(site_url('realtime/auth')) ?>,
+                    transport: 'ajax',
+                    params: <?= json_encode([$this->security->get_csrf_token_name() => $this->security->get_csrf_hash()]) ?>
+                }
+            });
+            myPusherChannel = globalPusher.subscribe(<?= json_encode(Realtime::channel($this->session->userdata('user_id'))) ?>);
+        }
         <?php endif; ?>
     </script>
     <style>
@@ -207,7 +220,7 @@ header('Content-Type: text/html; charset=UTF-8');
                             <?php endif; ?>
                         </div>
                         <span style="font-size:0.82rem; font-weight:600;">
-                            <?= $this->session->userdata('full_name') ?>
+                            <?= htmlspecialchars($this->session->userdata('full_name')) ?>
                         </span>
                         <?php if ($this->session->userdata('role') === 'admin'): ?>
                             <?php 
@@ -305,7 +318,7 @@ header('Content-Type: text/html; charset=UTF-8');
                         <?php endif; ?>
                         <li><hr class="dropdown-divider my-1"></li>
                         <li>
-                            <a class="dropdown-item py-2 text-danger" href="<?= site_url('auth/logout') ?>">
+                            <a class="dropdown-item py-2 text-danger" data-method="post" href="<?= site_url('auth/logout') ?>">
                                 <i class="fas fa-sign-out-alt me-2"></i>Đăng xuất
                             </a>
                         </li>
@@ -391,7 +404,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             <select class="form-select form-control-hcmue" name="category_id" required>
                                 <option value="">-- Chọn danh mục --</option>
                                 <?php if (isset($categories)): foreach($categories as $cat): ?>
-                                    <option value="<?= $cat['id'] ?>"><?= $cat['category_name'] ?></option>
+                                    <option value="<?= $cat['id'] ?>"><?= htmlspecialchars($cat['category_name']) ?></option>
                                 <?php endforeach; endif; ?>
                             </select>
                         </div>
@@ -959,6 +972,15 @@ function showIsbnResult(bookInfo, isbn) {
         return;
     }
     
+    // Dữ liệu sách lấy từ API bên ngoài nên phải escape trước khi ghép vào HTML
+    const esc = function (text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML.replace(/"/g, '&quot;');
+    };
+    bookInfo = Object.fromEntries(Object.entries(bookInfo).map(function (pair) { return [pair[0], esc(pair[1])]; }));
+    if (!/^https?:\/\//.test(bookInfo.thumbnail || '')) bookInfo.thumbnail = '';
+
     const coverHtml = bookInfo.thumbnail 
         ? `<img src="${bookInfo.thumbnail}" class="isbn-book-cover" alt="Bìa sách">` 
         : `<div class="isbn-book-cover d-flex align-items-center justify-content-center" style="background:#E0E7FF;"><i class="fas fa-book text-primary" style="font-size:1.2rem;"></i></div>`;
@@ -1174,4 +1196,4 @@ document.addEventListener("change", function(e) {
 </script>
 <?php endif; ?>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>

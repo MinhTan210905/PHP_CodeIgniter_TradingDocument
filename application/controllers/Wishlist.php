@@ -10,6 +10,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Wishlist extends MY_Controller {
 
+    protected $post_only = ['add', 'toggle', 'delete'];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Wishlist_model', 'Message_model', 'Order_model']);

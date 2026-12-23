@@ -58,7 +58,7 @@
                             </button>
 
                             <!-- Nút Xóa -->
-                            <a href="<?= site_url('admin/delete_category/'.$c['id']) ?>" 
+                            <a data-method="post" href="<?= site_url('admin/delete_category/'.$c['id']) ?>" 
                                class="btn btn-sm btn-outline-danger rounded-3 px-2"
                                onclick="return confirm('Bạn có chắc chắn muốn xóa danh mục này?');"
                                title="Xóa">

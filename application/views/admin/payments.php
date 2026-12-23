@@ -62,7 +62,7 @@
                             </td>
                             <td class="text-center">
                                 <div class="d-flex gap-2 justify-content-center">
-                                    <a href="<?= site_url('admin/approve_withdrawal/'.$w['id']) ?>"
+                                    <a data-method="post" href="<?= site_url('admin/approve_withdrawal/'.$w['id']) ?>"
                                        class="btn btn-sm btn-success rounded-3 fw-bold" style="font-size:0.78rem;"
                                        onclick="return confirm('Xác nhận ĐÃ CHUYỂN TIỀN thành công cho yêu cầu này?');">
                                         <i class="fas fa-check me-1"></i>Duyệt
@@ -246,7 +246,7 @@
                             </td>
                             <td class="text-center">
                                 <?php if (empty($o['payment_status']) || $o['payment_status'] !== 'paid'): ?>
-                                    <a href="<?= site_url('admin/confirm_payment/'.$o['id']) ?>"
+                                    <a data-method="post" href="<?= site_url('admin/confirm_payment/'.$o['id']) ?>"
                                        class="btn btn-sm fw-bold rounded-3"
                                        style="background:#D1FAE5;color:#065F46;font-size:0.78rem;padding:5px 14px;"
                                        onclick="return confirm('Xác nhận đã chuyển tiền cho người bán đơn #<?= $o['id'] ?>?');">

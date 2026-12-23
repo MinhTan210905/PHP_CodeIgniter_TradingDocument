@@ -209,10 +209,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const pinText = this.querySelector('.pin-text');
             const avatar = row.querySelector('.avatar-circle');
 
-            fetch(`<?= site_url('message/toggle_pin_ajax/') ?>${id}`, {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            })
+            postForm(`<?= site_url('message/toggle_pin_ajax/') ?>${id}`)
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'ok') {
@@ -247,10 +244,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const muteBtnIcon = this.querySelector('i');
             const unreadBadge = row.querySelector('.unread-badge');
 
-            fetch(`<?= site_url('message/toggle_mute_ajax/') ?>${id}`, {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            })
+            postForm(`<?= site_url('message/toggle_mute_ajax/') ?>${id}`)
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'ok') {
@@ -288,10 +282,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const chevron = row.querySelector('.chevron-indicator');
             const msgSnippet = row.querySelector('.msg-snippet');
 
-            fetch(`<?= site_url('message/mark_read_ajax/') ?>${id}`, {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            })
+            postForm(`<?= site_url('message/mark_read_ajax/') ?>${id}`)
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'ok') {
@@ -320,10 +311,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const row = document.querySelector(`.conv-item[data-id="${id}"]`);
 
             if (confirm('Bạn có chắc chắn muốn xóa cuộc trò chuyện này? Toàn bộ tin nhắn cũ sẽ bị ẩn đối với bạn.')) {
-                fetch(`<?= site_url('message/delete_chat_ajax/') ?>${id}`, {
-                    method: 'POST',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                })
+                postForm(`<?= site_url('message/delete_chat_ajax/') ?>${id}`)
                 .then(res => res.json())
                 .then(data => {
                     if (data.status === 'ok') {

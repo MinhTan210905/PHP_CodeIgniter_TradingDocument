@@ -215,7 +215,7 @@
                                                 <?= strtoupper(substr($c['user']['full_name'] ?? '?', 0, 1)) ?>
                                             </div>
                                             <div>
-                                                <h6 class="mb-0 fw-bold"><?= $c['user']['full_name'] ?? 'Người dùng Ẩn' ?></h6>
+                                                <h6 class="mb-0 fw-bold"><?= htmlspecialchars($c['user']['full_name'] ?? 'Người dùng Ẩn') ?></h6>
                                                 <small class="text-muted">Bình luận vào: <?= date('d/m/Y H:i', strtotime($c['created_at'])) ?></small>
                                             </div>
                                         </div>
@@ -228,7 +228,7 @@
 
                                         <?php if(isset($c['post'])): ?>
                                             <p class="small text-muted mb-3">
-                                                <i class="fas fa-book me-1"></i> Bài viết: <a href="<?= site_url('trade/view/' . $c['post']['id']) ?>" target="_blank" class="text-decoration-none fw-bold"><?= htmlspecialchars($c['post']['title']) ?></a>
+                                                <i class="fas fa-book me-1"></i> Bài viết: <a href="<?= site_url('trade/detail/' . $c['post']['id']) ?>" target="_blank" class="text-decoration-none fw-bold"><?= htmlspecialchars($c['post']['title']) ?></a>
                                             </p>
                                         <?php endif; ?>
 

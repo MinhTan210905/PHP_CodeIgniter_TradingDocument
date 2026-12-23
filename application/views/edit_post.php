@@ -28,7 +28,7 @@
                         <select class="form-select rounded-3 border-light shadow-none" name="category_id" style="background:#f8fafc;" required>
                             <?php foreach($categories as $cat): ?>
                                 <option value="<?= $cat['id'] ?>" <?= ($post['category_id'] == $cat['id']) ? 'selected' : '' ?>>
-                                    <?= $cat['category_name'] ?>
+                                    <?= htmlspecialchars($cat['category_name']) ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>

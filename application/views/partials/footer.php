@@ -435,8 +435,6 @@ let floatingChatOpen = false;
 let currentChatUserId = null;
 let lastMessageId = 0;
 let floatingPollInterval = null;
-const csrfName = '<?= $this->security->get_csrf_token_name() ?>';
-let csrfHash = '<?= $this->security->get_csrf_hash() ?>';
 
 // Hàm XSS Escape
 function escapeHtml(text) {
@@ -628,12 +626,13 @@ function renderFloatingInbox(conversations) {
         const unreadBadge = c.unread_count > 0 ? `<span class="floating-chat-inbox-badge">${c.unread_count}</span>` : '';
         const avatar = c.avatar_url 
             ? `<img src="${c.avatar_url}" style="width:100%;height:100%;object-fit:cover;">` 
-            : c.initial;
+            : escapeHtml(c.initial);
 
         html += `
             <div class="floating-chat-inbox-item ${unreadClass} ${pinnedClass} position-relative d-flex align-items-center justify-content-between py-2.5" 
                  data-id="${c.other_user_id}"
-                 onclick="handleFloatingInboxClick(event, ${c.other_user_id}, '${c.full_name_escaped}', '${c.avatar_url}')">
+                 data-name="${c.full_name_escaped}" data-avatar="${escapeHtml(c.avatar_url)}"
+                 onclick="handleFloatingInboxClick(event, this)">
                 
                 <div class="d-flex align-items-center gap-2 overflow-hidden flex-grow-1" style="min-width:0;">
                     <div class="floating-chat-inbox-avatar" style="${c.is_pinned == 1 ? 'background:linear-gradient(135deg, #F59E0B, #D97706);' : ''}">${avatar}</div>
@@ -707,9 +706,9 @@ function openFloatingConversation(otherId, fullName, avatarUrl) {
     const headerAvatar = document.getElementById('floatingChatHeaderAvatar');
     headerAvatar.style.display = 'flex';
     if (avatarUrl) {
-        headerAvatar.innerHTML = `<img src="${avatarUrl}" style="width:100%;height:100%;object-fit:cover;">`;
+        headerAvatar.innerHTML = `<img src="${escapeHtml(avatarUrl)}" style="width:100%;height:100%;object-fit:cover;">`;
     } else {
-        headerAvatar.innerHTML = fullName.charAt(0).toUpperCase();
+        headerAvatar.textContent = fullName.charAt(0).toUpperCase();
     }
     
     // Chuyển View
@@ -856,7 +855,6 @@ function sendFloatingMessage() {
     const formData = new FormData();
     formData.append('receiver_id', currentChatUserId);
     formData.append('content', content);
-    formData.append(csrfName, csrfHash);
 
     // Hiển thị tin nhắn tạm thời lên màn hình ngay lập tức để có cảm giác mượt mà (Optimistic UI)
     const messagesBody = document.getElementById('floatingChatMessages');
@@ -869,11 +867,7 @@ function sendFloatingMessage() {
     messagesBody.appendChild(tempBubble);
     scrollToFloatingChatBottom();
 
-    fetch('<?= site_url("message/send_ajax") ?>', {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        body: formData
-    })
+    postForm('<?= site_url("message/send_ajax") ?>', formData)
     .then(res => res.json())
     .then(data => {
         if (data.status === 'ok') {
@@ -965,10 +959,7 @@ function syncActionRequiredCount() {
 
 window.floatingMarkAsRead = function(event, otherId) {
     event.stopPropagation();
-    fetch(`<?= site_url('message/mark_read_ajax/') ?>${otherId}`, {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
+    postForm(`<?= site_url('message/mark_read_ajax/') ?>${otherId}`)
     .then(res => res.json())
     .then(data => {
         if (data.status === 'ok') {
@@ -980,10 +971,7 @@ window.floatingMarkAsRead = function(event, otherId) {
 
 window.floatingTogglePin = function(event, otherId) {
     event.stopPropagation();
-    fetch(`<?= site_url('message/toggle_pin_ajax/') ?>${otherId}`, {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
+    postForm(`<?= site_url('message/toggle_pin_ajax/') ?>${otherId}`)
     .then(res => res.json())
     .then(data => {
         if (data.status === 'ok') {
@@ -994,10 +982,7 @@ window.floatingTogglePin = function(event, otherId) {
 
 window.floatingToggleMute = function(event, otherId) {
     event.stopPropagation();
-    fetch(`<?= site_url('message/toggle_mute_ajax/') ?>${otherId}`, {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
+    postForm(`<?= site_url('message/toggle_mute_ajax/') ?>${otherId}`)
     .then(res => res.json())
     .then(data => {
         if (data.status === 'ok') {
@@ -1010,10 +995,7 @@ window.floatingToggleMute = function(event, otherId) {
 window.floatingDeleteConversation = function(event, otherId) {
     event.stopPropagation();
     if (confirm('Bạn có chắc chắn muốn xóa cuộc trò chuyện này? Toàn bộ tin nhắn cũ sẽ bị ẩn đối với bạn.')) {
-        fetch(`<?= site_url('message/delete_chat_ajax/') ?>${otherId}`, {
-            method: 'POST',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' }
-        })
+        postForm(`<?= site_url('message/delete_chat_ajax/') ?>${otherId}`)
         .then(res => res.json())
         .then(data => {
             if (data.status === 'ok') {
@@ -1024,21 +1006,12 @@ window.floatingDeleteConversation = function(event, otherId) {
     }
 };
 
-window.handleFloatingInboxClick = function(event, otherId, fullName, avatarUrl) {
+// Tên người dùng đi qua data-*, không ghép vào chuỗi JavaScript trong onclick
+window.handleFloatingInboxClick = function(event, row) {
     // Ngăn chặn sự kiện mở chat nếu click trúng dropdown ba chấm
     if (event.target.closest('.dropdown')) return;
-    openFloatingConversation(otherId, fullName, avatarUrl);
+    openFloatingConversation(parseInt(row.dataset.id, 10), row.dataset.name, row.dataset.avatar);
 };
-
-// Helper tránh lỗi XSS
-function escapeHtml(text) {
-    return text
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-}
 
 // Khởi chạy khi tài liệu sẵn sàng
 document.addEventListener('DOMContentLoaded', function() {
@@ -1050,12 +1023,11 @@ document.addEventListener('DOMContentLoaded', function() {
     setInterval(syncActionRequiredCount, 15000);
 
     // ===== PUSHER REALTIME =====
-    if (typeof globalPusher !== 'undefined' && globalPusher !== null) {
-        const userId = <?= $this->session->userdata('user_id') ?? 'null' ?>;
-        if (userId) {
+    if (typeof myPusherChannel !== 'undefined' && myPusherChannel !== null) {
+        {
 
-            // --- Channel tin nhắn (chat-channel-{id}) ---
-            const chatChannel = globalPusher.subscribe('chat-channel-' + userId);
+            // Tin nhắn và đơn hàng dùng chung một kênh riêng tư của người dùng
+            const chatChannel = myPusherChannel;
 
             // Tin nhắn mới → cập nhật badge + inbox
             chatChannel.bind('new-message', function(data) {
@@ -1069,8 +1041,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 syncUnreadCount();
             });
 
-            // --- Channel đơn hàng (user-{id}) ---
-            const orderChannel = globalPusher.subscribe('user-' + userId);
+            const orderChannel = myPusherChannel;
 
             // Sự kiện order-event: hiển thị toast + cập nhật badge + tự reload trang detail
             orderChannel.bind('order-event', function(data) {
@@ -1091,13 +1062,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         'display:flex', 'align-items:flex-start', 'gap:10px'
                     ].join(';');
 
-                    const orderId = data.order_id || '';
+                    const orderId = parseInt(data.order_id, 10) || '';
                     const orderUrl = '<?= site_url("orders/detail/") ?>' + orderId;
 
                     toast.innerHTML = `
                         <i class="fas fa-bell" style="margin-top:3px;flex-shrink:0;"></i>
                         <div>
-                            <div>${data.message}</div>
+                            <div>${escapeHtml(data.message)}</div>
                             ${orderId ? `<a href="${orderUrl}" style="color:#93C5FD;font-size:0.8rem;text-decoration:underline;">Xem đơn hàng #${orderId} →</a>` : ''}
                         </div>
                     `;
@@ -1302,7 +1273,7 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
         </div>
         <div class="ai-chat-footer">
-            <input type="text" id="aiChatInput" class="ai-chat-input" placeholder="Nhập câu hỏi..." onkeypress="handleAiChatKey(event)">
+            <input type="text" id="aiChatInput" class="ai-chat-input" maxlength="500" placeholder="Nhập câu hỏi..." onkeypress="handleAiChatKey(event)">
             <button class="ai-chat-send" onclick="sendAiMessage()">
                 <i class="fas fa-paper-plane"></i>
             </button>
@@ -1379,58 +1350,18 @@ function sendAiMessage() {
     isAiTyping = true;
     showAiTyping();
 
-    // Gọi Gemini API trực tiếp từ JS (bypass InfinityFree WAF)
-    const GEMINI_API_KEY = '<?= getenv("GEMINI_API_KEY") ?: (isset($_ENV["GEMINI_API_KEY"]) ? $_ENV["GEMINI_API_KEY"] : "") ?>';
-
-    if (!GEMINI_API_KEY || GEMINI_API_KEY === '') {
-        hideAiTyping();
-        isAiTyping = false;
-        appendAiMessage('<span style="color:orange;">⚠️ Chatbot chưa được cấu hình API Key. Vui lòng liên hệ quản trị viên.</span>', 'bot');
-        return;
-    }
-
-    const systemInstruction = `Bạn là HCMUE AI Assistant, nhân viên hỗ trợ ảo của nền tảng HCMUE BookSwap (Hệ thống trao đổi sách sinh viên Đại học Sư Phạm TP.HCM). Nhiệm vụ của bạn là hỗ trợ, hướng dẫn người dùng sử dụng trang web này một cách thân thiện, tự nhiên, ngắn gọn và nhiệt tình.
-Các tính năng chính của website:
-- Đăng bài: Đăng tin bán/trao đổi sách cũ.
-- Tìm kiếm & Lọc sách: Tìm sách theo từ khóa, lọc theo danh mục, giá cả, tình trạng.
-- Wishlist: Thêm sách vào danh sách mong muốn để nhận email thông báo tự động.
-- Nhắn tin (Chat): Nhắn tin trực tiếp giữa người mua và người bán.
-- Quản lý cá nhân: Quản lý bài đăng, thay đổi thông tin.
-Nếu câu hỏi không liên quan đến trang web, giáo dục, hoặc sách, hãy từ chối khéo léo.`;
-
-    const fullPrompt = systemInstruction + '\n\nNgười dùng hỏi: "' + msg + '"\n\nHãy trả lời thật tự nhiên và hữu ích.';
-
-    fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=' + GEMINI_API_KEY, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            contents: [{ parts: [{ text: fullPrompt }] }],
-            generationConfig: { temperature: 0.6, maxOutputTokens: 1000 }
-        })
-    })
+    // Gọi qua máy chủ của mình. Khóa Gemini nằm trong .env trên máy chủ, không bao giờ xuống trình duyệt.
+    // Máy chủ đã escape HTML của câu trả lời (xem Chatbot_model).
+    postForm('<?= site_url("chatbot/ask") ?>', { message: msg })
     .then(res => res.json())
     .then(data => {
         hideAiTyping();
         isAiTyping = false;
-        if (data.error) {
-            appendAiMessage('<span style="color:red;">Lỗi AI: ' + escapeAiHtml(data.error.message) + '</span>', 'bot');
-            return;
+        if (data.status === 'success') {
+            appendAiMessage(data.reply, 'bot');
+        } else {
+            appendAiMessage('<span style="color:orange;">⚠️ ' + escapeAiHtml(data.message) + '</span>', 'bot');
         }
-        let reply = '';
-        if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) {
-            reply = data.candidates[0].content.parts.map(p => p.text || '').join('');
-        }
-        if (!reply) {
-            appendAiMessage('<span style="color:orange;">AI không có phản hồi. Vui lòng thử lại.</span>', 'bot');
-            return;
-        }
-        // Chuyển markdown đơn giản sang HTML
-        reply = reply
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\*(.*?)\*/g, '<em>$1</em>')
-            .replace(/\n/g, '<br>');
-        appendAiMessage(reply, 'bot');
     })
     .catch(err => {
         hideAiTyping();

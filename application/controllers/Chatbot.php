@@ -3,6 +3,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
 class Chatbot extends MY_Controller {
 
+    protected $post_only = ['ask'];
+
     public function __construct() {
         parent::__construct();
         // Load model
@@ -15,10 +17,19 @@ class Chatbot extends MY_Controller {
             show_404();
         }
 
-        $message = $this->input->post('message', TRUE);
-        
-        if (empty($message)) {
-            echo json_encode(['status' => 'error', 'message' => 'Tin nhắn không được rỗng.']);
+        $message = trim((string) $this->input->post('message'));
+
+        if ($message === '' || mb_strlen($message, 'UTF-8') > 500) {
+            $this->json(['status' => 'error', 'message' => 'Câu hỏi phải từ 1 đến 500 ký tự.']);
+            return;
+        }
+
+        // Mỗi câu hỏi tốn hạn mức Gemini, nên giới hạn theo tài khoản (hoặc theo IP với khách)
+        $this->load->library('rate_limiter');
+        $user_id = $this->session->userdata('user_id');
+        $who     = $user_id ? 'user:' . $user_id : 'ip:' . $this->input->ip_address();
+        if (!$this->rate_limiter->allow('chatbot', $who, $user_id ? 20 : 10, 600)) {
+            $this->json(['status' => 'error', 'message' => 'Bạn hỏi hơi nhanh. Vui lòng đợi vài phút rồi hỏi tiếp nhé.']);
             return;
         }
 
@@ -26,9 +37,9 @@ class Chatbot extends MY_Controller {
         $response = $this->Chatbot_model->ask($message);
 
         if (isset($response['error'])) {
-            echo json_encode(['status' => 'error', 'message' => $response['error']]);
+            $this->json(['status' => 'error', 'message' => $response['error']]);
         } else {
-            echo json_encode(['status' => 'success', 'reply' => $response['reply']]);
+            $this->json(['status' => 'success', 'reply' => $response['reply']]);
         }
     }
 }

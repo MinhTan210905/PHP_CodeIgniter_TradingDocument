@@ -63,7 +63,7 @@
                             </div>
                         </td>
                         <td class="text-muted"><?= htmlspecialchars($u['email']) ?></td>
-                        <td><?= $u['phone'] ?: '<span class="text-muted">—</span>' ?></td>
+                        <td><?= $u['phone'] ? htmlspecialchars($u['phone']) : '<span class="text-muted">—</span>' ?></td>
                         <td>
                             <?php if ($u['role'] === 'admin'): ?>
                                 <span style="background:#FEF3C7;color:#D97706;font-size:0.75rem;font-weight:700;padding:2px 10px;border-radius:20px;">Admin</span>
@@ -92,13 +92,13 @@
 
                                 <!-- Ban / Unban -->
                                 <?php if (!empty($u['is_banned'])): ?>
-                                <a href="<?= site_url('admin/unban_user/'.$u['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/unban_user/'.$u['id']) ?>"
                                    class="btn btn-sm btn-outline-success rounded-2" style="font-size:0.72rem;padding:4px 9px;"
                                    onclick="return confirm('Bỏ chặn tài khoản này?');" title="Bỏ chặn">
                                     <i class="fas fa-check-circle"></i>
                                 </a>
                                 <?php else: ?>
-                                <a href="<?= site_url('admin/ban_user/'.$u['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/ban_user/'.$u['id']) ?>"
                                    class="btn btn-sm btn-outline-warning rounded-2" style="font-size:0.72rem;padding:4px 9px;"
                                    onclick="return confirm('Chặn tài khoản người dùng này vào Danh sách đen?');" title="Chặn tài khoản">
                                     <i class="fas fa-ban"></i>
@@ -106,9 +106,9 @@
                                 <?php endif; ?>
 
                                 <!-- Xóa tài khoản -->
-                                <a href="<?= site_url('admin/delete_user/'.$u['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/delete_user/'.$u['id']) ?>"
                                    class="btn btn-sm btn-outline-danger rounded-2" style="font-size:0.72rem;padding:4px 9px;"
-                                   onclick="return confirm('⚠️ XÓA VĨNH VIỄN tài khoản <?= addslashes(htmlspecialchars($u['full_name'])) ?>? Hành động này không thể hoàn tác!');"
+                                   onclick="return confirm(<?= js_arg('⚠️ XÓA VĨNH VIỄN tài khoản ' . $u['full_name'] . '? Hành động này không thể hoàn tác!') ?>);"
                                    title="Xóa tài khoản">
                                     <i class="fas fa-trash"></i>
                                 </a>
