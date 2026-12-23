@@ -13,6 +13,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Wallet extends MY_Controller {
 
+    protected $post_only = ['deposit', 'withdraw'];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Wallet_model', 'Auth_model', 'Message_model', 'Order_model']);
@@ -53,7 +55,7 @@ class Wallet extends MY_Controller {
     public function deposit() {
         $this->require_login();
         $user_id = $this->session->userdata('user_id');
-        $amount  = (float)$this->input->post('amount');
+        $amount  = (int)$this->input->post('amount'); // VNĐ không có số lẻ
 
         if ($amount < 1000) {
             $this->session->set_flashdata('error', 'Số tiền nạp tối thiểu là 1.000đ!');
@@ -80,61 +82,48 @@ class Wallet extends MY_Controller {
                 return;
             }
 
-            // PayOS orderCode phải là số nguyên duy nhất (dùng timestamp + random)
-            $order_code = intval(time() + rand(100, 999));
+            // Ghi lại lệnh nạp TRƯỚC khi chuyển sang PayOS: mã nào, của ai, bao nhiêu tiền.
+            // Khi quay về, chỉ lệnh này của đúng người này mới được cộng tiền.
+            $order_code = $this->Wallet_model->create_deposit_order($user_id, $amount);
 
             // Chuẩn bị tham số ký (sắp xếp tăng dần theo bảng chữ cái A-Z)
             $params = [
-                'amount'      => (int)$amount,
+                'amount'      => $amount,
                 'cancelUrl'   => base_url('wallet/payos_cancel?orderCode=' . $order_code),
                 'description' => 'NapTienHCMUEPay', // Chỉ ký chữ và số không dấu không dấu cách để tránh lỗi ký
                 'orderCode'   => $order_code,
                 'returnUrl'   => base_url('wallet/payos_callback?orderCode=' . $order_code)
             ];
-
-            $signature = $this->_generate_payos_signature($params, $keys['checksum_key']);
-            $params['signature'] = $signature;
+            $params['signature'] = $this->_generate_payos_signature($params, $keys['checksum_key']);
 
             // Gọi API PayOS để tạo liên kết thanh toán (checkoutUrl)
-            $payload = json_encode($params);
-            $ch = curl_init('https://api-merchant.payos.vn/v2/payment-requests');
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                "x-client-id: " . $keys['client_id'],
-                "x-api-key: " . $keys['api_key'],
-                "Content-Type: application/json"
-            ]);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
-            $response = curl_exec($ch);
-            $err = curl_error($ch);
-            curl_close($ch);
-
-            if ($err) {
-                log_message('error', 'PayOS cURL Error: ' . $err);
-                $this->session->set_flashdata('error', 'Lỗi kết nối cổng thanh toán PayOS: ' . $err);
+            $res = http_json('POST', 'https://api-merchant.payos.vn/v2/payment-requests', $this->_payos_headers($keys), $params);
+            if ($res['error'] !== '') {
+                log_message('error', 'PayOS cURL Error: ' . $res['error']);
+                $this->session->set_flashdata('error', 'Không kết nối được cổng thanh toán PayOS. Vui lòng thử lại sau.');
                 redirect('wallet');
                 return;
             }
 
-            $res_data = json_decode($response, true);
-            if (isset($res_data['code']) && $res_data['code'] === '00' && isset($res_data['data']['checkoutUrl'])) {
+            $res_data = $res['data'];
+            if (isset($res_data['code'], $res_data['data']['checkoutUrl']) && $res_data['code'] === '00') {
                 // Chuyển hướng người dùng đến trang thanh toán của PayOS
                 redirect($res_data['data']['checkoutUrl']);
                 return;
-            } else {
-                $err_msg = isset($res_data['desc']) ? $res_data['desc'] : 'Không xác định';
-                log_message('error', 'PayOS API Error: ' . $response);
-                $this->session->set_flashdata('error', 'Lỗi tạo liên kết thanh toán PayOS: ' . $err_msg);
-                redirect('wallet');
-                return;
             }
+            log_message('error', 'PayOS API Error: ' . (isset($res_data['desc']) ? $res_data['desc'] : 'HTTP ' . $res['status']));
+            $this->session->set_flashdata('error', 'PayOS chưa tạo được liên kết thanh toán. Vui lòng thử lại sau.');
+            redirect('wallet');
+            return;
         }
 
-        // CHẾ ĐỘ MOCK: Nạp tiền trực tiếp vào ví (dùng để demo)
+        if ($payos_mode !== 'mock') {
+            $this->session->set_flashdata('error', 'Chức năng nạp tiền chưa được cấu hình. Vui lòng liên hệ Admin.');
+            redirect('wallet');
+            return;
+        }
+
+        // CHẾ ĐỘ MOCK: Nạp tiền trực tiếp vào ví (chỉ khi .env ghi rõ WALLET_DEMO_MODE="true")
         $result = $this->Wallet_model->deposit(
             $user_id, 
             $amount, 
@@ -158,7 +147,7 @@ class Wallet extends MY_Controller {
         $this->require_login();
         $user_id = $this->session->userdata('user_id');
 
-        $amount         = (float)$this->input->post('amount');
+        $amount         = (int)$this->input->post('amount');
         $bank_name      = $this->input->post('bank_name', TRUE);
         $account_number = $this->input->post('account_number', TRUE);
         $account_name   = $this->input->post('account_name', TRUE);
@@ -171,6 +160,12 @@ class Wallet extends MY_Controller {
 
         if (empty($bank_name) || empty($account_number) || empty($account_name)) {
             $this->session->set_flashdata('error', 'Vui lòng điền đầy đủ thông tin ngân hàng!');
+            redirect('wallet');
+            return;
+        }
+
+        if (!preg_match('/^[0-9]{6,20}$/', $account_number)) {
+            $this->session->set_flashdata('error', 'Số tài khoản chỉ gồm 6-20 chữ số!');
             redirect('wallet');
             return;
         }
@@ -195,53 +190,27 @@ class Wallet extends MY_Controller {
     // HELPER: Kiểm tra chế độ PayOS
     // =========================================================
     private function _get_payos_mode() {
-        // Đọc file .env để kiểm tra key PayOS
-        $env_file = FCPATH . '.env';
-        if (file_exists($env_file)) {
-            $lines = file($env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-            foreach ($lines as $line) {
-                if (strpos($line, '#') === 0) continue;
-                if (strpos($line, 'PAYOS_CLIENT_ID') !== false) {
-                    $val = trim(explode('=', $line, 2)[1] ?? '', '"\'');
-                    if (!empty($val) && strpos($val, 'your_') === false) {
-                        return 'live';
-                    }
-                }
-            }
+        if (env_value('PAYOS_CLIENT_ID') !== '') {
+            return 'live';
         }
-        return 'mock'; // Mặc định: chế độ Demo
+        // Trước đây quên cấu hình PayOS là web tự chuyển sang "nạp tiền miễn phí", trong khi rút tiền
+        // vẫn là tiền thật. Giờ phải bật chế độ demo một cách rõ ràng.
+        return env_value('WALLET_DEMO_MODE') === 'true' ? 'mock' : 'off';
     }
 
     // =========================================================
     // HELPER: Lấy danh sách API Keys của PayOS từ file .env
     // =========================================================
     private function _get_payos_keys() {
-        $keys = [
-            'client_id'    => '',
-            'api_key'      => '',
-            'checksum_key' => ''
+        return [
+            'client_id'    => env_value('PAYOS_CLIENT_ID'),
+            'api_key'      => env_value('PAYOS_API_KEY'),
+            'checksum_key' => env_value('PAYOS_CHECKSUM_KEY'),
         ];
-        
-        $env_file = FCPATH . '.env';
-        if (file_exists($env_file)) {
-            $lines = file($env_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-            foreach ($lines as $line) {
-                if (strpos($line, '#') === 0) continue;
-                $parts = explode('=', $line, 2);
-                if (count($parts) === 2) {
-                    $k = trim($parts[0]);
-                    $v = trim(trim($parts[1]), '"\'');
-                    if ($k === 'PAYOS_CLIENT_ID') {
-                        $keys['client_id'] = $v;
-                    } elseif ($k === 'PAYOS_API_KEY') {
-                        $keys['api_key'] = $v;
-                    } elseif ($k === 'PAYOS_CHECKSUM_KEY') {
-                        $keys['checksum_key'] = $v;
-                    }
-                }
-            }
-        }
-        return $keys;
+    }
+
+    private function _payos_headers(array $keys) {
+        return ['x-client-id: ' . $keys['client_id'], 'x-api-key: ' . $keys['api_key']];
     }
 
     // =========================================================
@@ -263,73 +232,46 @@ class Wallet extends MY_Controller {
     public function payos_callback() {
         $this->require_login();
         $user_id = $this->session->userdata('user_id');
-        $order_code = $this->input->get('orderCode', TRUE);
+        $order_code = $this->input->get('orderCode');
 
-        if (empty($order_code)) {
-            $this->session->set_flashdata('error', 'Mã đơn hàng PayOS không hợp lệ!');
+        // Chỉ nhận đúng dãy số. Nếu nhận chuỗi tùy ý thì "123" và "123?x=1" là hai mã khác nhau trong
+        // database nhưng cùng một giao dịch bên PayOS, và một lần trả tiền được cộng nhiều lần.
+        $deposit = (is_string($order_code) && ctype_digit($order_code) && strlen($order_code) <= 16)
+                 ? $this->Wallet_model->get_deposit_order($order_code, $user_id)
+                 : NULL;
+        if (!$deposit) {
+            $this->session->set_flashdata('error', 'Mã nạp tiền không hợp lệ hoặc không phải của bạn!');
+            redirect('wallet');
+            return;
+        }
+        if ($deposit['status'] === 'completed') {
+            $this->session->set_flashdata('success', 'Giao dịch nạp tiền này đã được cộng vào ví trước đó.');
             redirect('wallet');
             return;
         }
 
         // Gọi trực tiếp API lên PayOS để lấy thông tin chuẩn từ Server-to-Server
         $keys = $this->_get_payos_keys();
-        if (empty($keys['client_id']) || empty($keys['api_key'])) {
-            $this->session->set_flashdata('error', 'Cấu hình PayOS chưa đầy đủ để xác thực giao dịch!');
+        $res  = http_json('GET', 'https://api-merchant.payos.vn/v2/payment-requests/' . $deposit['order_code'], $this->_payos_headers($keys));
+        if (!$res['ok']) {
+            log_message('error', 'PayOS Verify Transaction Error: ' . ($res['error'] ?: 'HTTP ' . $res['status']));
+            $this->session->set_flashdata('error', 'Không thể kết nối đến PayOS để xác thực giao dịch! Hãy tải lại trang này sau ít phút.');
             redirect('wallet');
             return;
         }
 
-        $ch = curl_init('https://api-merchant.payos.vn/v2/payment-requests/' . $order_code);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            "x-client-id: " . $keys['client_id'],
-            "x-api-key: " . $keys['api_key'],
-            "Content-Type: application/json"
-        ]);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        $tx = isset($res['data']['code'], $res['data']['data']) && $res['data']['code'] === '00' ? $res['data']['data'] : [];
+        $paid = isset($tx['status'], $tx['orderCode'], $tx['amount'])
+             && $tx['status'] === 'PAID'
+             && (string) $tx['orderCode'] === (string) $deposit['order_code']
+             && (int) $tx['amount'] === (int) $deposit['amount'];
 
-        $response = curl_exec($ch);
-        $err = curl_error($ch);
-        curl_close($ch);
-
-        if ($err) {
-            log_message('error', 'PayOS Verify Transaction cURL Error: ' . $err);
-            $this->session->set_flashdata('error', 'Không thể kết nối đến PayOS để xác thực giao dịch!');
-            redirect('wallet');
-            return;
-        }
-
-        $res_data = json_decode($response, true);
-        if (isset($res_data['code']) && $res_data['code'] === '00' && isset($res_data['data'])) {
-            $tx_data = $res_data['data'];
-            $tx_status = $tx_data['status'];
-            $amount = (float)$tx_data['amount'];
-
-            if ($tx_status === 'PAID') {
-                // Kiểm tra trùng mã tham chiếu trong DB để tránh nạp tiền trùng lặp
-                $is_exists = $this->db->where('payos_reference', $order_code)->count_all_results('hcmuepay_transactions');
-                if ($is_exists > 0) {
-                    $this->session->set_flashdata('info', 'Giao dịch nạp tiền này đã được cộng số dư trước đó!');
-                    redirect('wallet');
-                    return;
-                }
-
-                // Cộng tiền vào ví thành viên
-                $desc = 'Nạp tiền tự động qua PayOS (Mã: ' . $order_code . ')';
-                $result = $this->Wallet_model->deposit($user_id, $amount, $desc, $order_code);
-
-                if ($result) {
-                    $this->session->set_flashdata('success', '✅ Nạp thành công ' . number_format($amount, 0, ',', '.') . 'đ qua cổng PayOS!');
-                } else {
-                    $this->session->set_flashdata('error', 'Lỗi hệ thống khi cộng tiền vào ví!');
-                }
-            } else {
-                $this->session->set_flashdata('error', 'Giao dịch PayOS chưa được thanh toán (Trạng thái: ' . $tx_status . ')');
-            }
+        if (!$paid) {
+            $this->session->set_flashdata('error', 'Giao dịch PayOS chưa được thanh toán.');
+        } elseif ($this->Wallet_model->complete_deposit_order($deposit)) {
+            $this->session->set_flashdata('success', '✅ Nạp thành công ' . number_format($deposit['amount'], 0, ',', '.') . 'đ qua cổng PayOS!');
         } else {
-            $err_msg = isset($res_data['desc']) ? $res_data['desc'] : 'Không tìm thấy giao dịch trên cổng thanh toán';
-            $this->session->set_flashdata('error', 'Xác thực PayOS thất bại: ' . $err_msg);
+            $this->session->set_flashdata('error', 'Giao dịch này đã được xử lý.');
         }
 
         redirect('wallet');
@@ -339,7 +281,7 @@ class Wallet extends MY_Controller {
     // CANCEL: Xử lý khi hủy thanh toán PayOS (cancelUrl)
     // =========================================================
     public function payos_cancel() {
-        $this->session->set_flashdata('warning', 'Bạn đã hủy yêu cầu nạp tiền qua cổng PayOS.');
+        $this->session->set_flashdata('error', 'Bạn đã hủy yêu cầu nạp tiền qua cổng PayOS.');
         redirect('wallet');
     }
 }

@@ -10,6 +10,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Admin extends MY_Controller {
 
+    // Mọi thao tác quản trị làm thay đổi dữ liệu đều phải là POST kèm CSRF token
+    protected $post_only = [
+        'update_settings', 'delete_post', 'approve_post', 'reject_post',
+        'toggle_role', 'edit_user_post', 'delete_user', 'ban_user', 'unban_user',
+        'add_category', 'edit_category', 'delete_category',
+        'approve_withdrawal', 'reject_withdrawal', 'confirm_payment',
+        'resolve_dispute_refund', 'resolve_dispute_release', 'reverse_dispute_decision',
+        'moderation_action', 'resolve_report',
+    ];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Trade_model', 'Auth_model', 'Message_model', 'Setting_model', 'Order_model']);
@@ -75,7 +85,7 @@ class Admin extends MY_Controller {
         $this->require_admin();
         
         $auto_approve_edit = $this->input->post('auto_approve_edit') ? '1' : '0';
-        $auto_approve_min_stars = $this->input->post('auto_approve_min_stars');
+        $auto_approve_min_stars = min(5, max(0, (float) $this->input->post('auto_approve_min_stars')));
         $site_announcement = $this->input->post('site_announcement', TRUE);
         
         $this->Setting_model->set('auto_approve_edit', $auto_approve_edit);
@@ -91,7 +101,8 @@ class Admin extends MY_Controller {
         $this->require_admin();
         $user_id = $this->session->userdata('user_id');
 
-        $data['users']        = $this->db->get('users')->result_array();
+        // Không lấy cột password ra khỏi database khi trang không cần tới
+        $data['users']        = $this->db->select('id, full_name, username, email, phone, role, is_banned, created_at')->get('users')->result_array();
         $data['unread_count'] = $this->Message_model->count_unread($user_id);
 
         $this->load->view('partials/header', $data);
@@ -102,6 +113,11 @@ class Admin extends MY_Controller {
     // Admin xóa bài đăng bất kỳ
     public function delete_post($id) {
         $this->require_admin();
+        if ($this->Trade_model->has_live_or_finished_orders($id)) {
+            $this->session->set_flashdata('error', 'Bài này đã có đơn hàng nên không xóa được (sẽ mất đơn và tiền tạm giữ). Hãy dùng Từ chối để ẩn bài.');
+            redirect('admin');
+            return;
+        }
         $this->Trade_model->delete_post($id);
         $this->session->set_flashdata('success', 'Đã xóa bài đăng!');
         redirect('admin');
@@ -178,12 +194,17 @@ class Admin extends MY_Controller {
             'username'  => $this->input->post('username', TRUE),
             'email'     => $this->input->post('email', TRUE),
             'phone'     => $phone,
-            'role'      => $this->input->post('role', TRUE),
+            'role'      => $this->input->post('role') === 'admin' ? 'admin' : 'user',
         ];
 
         // Nếu admin nhập mật khẩu mới thì đổi luôn
         $new_password = $this->input->post('new_password');
         if (!empty($new_password)) {
+            if ($problem = password_problem($new_password)) {
+                $this->session->set_flashdata('error', $problem);
+                redirect('admin/users');
+                return;
+            }
             $data['password'] = password_hash($new_password, PASSWORD_DEFAULT);
         }
 
@@ -205,6 +226,12 @@ class Admin extends MY_Controller {
         $user = $this->Auth_model->get_user_by_id($id);
         if ($id == 1 || ($user && $user['username'] === 'admin')) {
             $this->session->set_flashdata('error', '❌ Không thể xóa tài khoản Admin gốc!');
+            redirect('admin/users');
+            return;
+        }
+
+        if ($this->Order_model->user_has_open_orders($id)) {
+            $this->session->set_flashdata('error', 'Người dùng này còn đơn hàng đang xử lý. Xóa lúc này sẽ làm mất tiền tạm giữ của người khác. Hãy Chặn tài khoản thay vì xóa.');
             redirect('admin/users');
             return;
         }
@@ -356,8 +383,11 @@ class Admin extends MY_Controller {
     public function approve_withdrawal($id) {
         $this->require_admin();
         $this->load->model('Wallet_model');
-        $this->Wallet_model->approve_withdrawal($id);
-        $this->session->set_flashdata('success', '✅ Đã xác nhận chuyển tiền (Duyệt rút tiền thành công)!');
+        if ($this->Wallet_model->approve_withdrawal($id)) {
+            $this->session->set_flashdata('success', '✅ Đã xác nhận chuyển tiền (Duyệt rút tiền thành công)!');
+        } else {
+            $this->session->set_flashdata('error', 'Yêu cầu này đã được xử lý trước đó, không duyệt lại được!');
+        }
         redirect('admin/payments');
     }
 
@@ -366,15 +396,19 @@ class Admin extends MY_Controller {
         $this->require_admin();
         $this->load->model('Wallet_model');
         $note = $this->input->post('note', TRUE) ?: 'Quản trị viên từ chối';
-        $this->Wallet_model->reject_withdrawal($id, $note);
-        $this->session->set_flashdata('success', '✅ Đã từ chối yêu cầu rút tiền và hoàn số dư lại vào ví!');
+        if ($this->Wallet_model->reject_withdrawal($id, $note)) {
+            $this->session->set_flashdata('success', '✅ Đã từ chối yêu cầu rút tiền và hoàn số dư lại vào ví!');
+        } else {
+            $this->session->set_flashdata('error', 'Yêu cầu này đã được xử lý trước đó!');
+        }
         redirect('admin/payments');
     }
 
     // Admin xác nhận đã chuyển tiền cho người bán (đơn thủ công cũ - giữ lại nếu cần)
     public function confirm_payment($order_id) {
         $this->require_admin();
-        $this->db->where('id', $order_id);
+        // Chỉ đánh dấu cho đơn đã hoàn tất và chưa trả; không ghi đè đơn đã hoàn tiền
+        $this->db->where('id', $order_id)->where('status', 'completed')->where('payment_status', 'unpaid');
         $this->db->update('orders', ['payment_status' => 'paid']);
         $this->session->set_flashdata('success', '✅ Đã xác nhận chuyển tiền cho đơn hàng #' . $order_id);
         redirect('admin/payments');
@@ -400,21 +434,15 @@ class Admin extends MY_Controller {
         }
 
         $admin_note = $this->input->post('admin_note', TRUE) ?: 'Admin đã xem xét và đồng ý khiếu nại.';
-        $amount = $order['price'] * $order['quantity'];
 
-        // Cập nhật trạng thái đơn hàng sang cancelled
-        $this->Order_model->update_status($order_id, 'cancelled', [
+        // Hủy đơn + trả sách về kho + hoàn tiền (nếu trả bằng ví) trong một transaction
+        $result = $this->Order_model->cancel_order($order_id, ['disputed'], 'cancelled', [
             'reject_reason' => $order['reject_reason'] . "\n[ADMIN] Kết luận: " . $admin_note,
         ]);
-
-        // Hoàn trả sách lại kho vì đơn bị hủy do tranh chấp
-        $this->Trade_model->increment_quantity($order['post_id'], $order['quantity']);
-
-        // Hoàn tiền nếu đã thanh toán bằng ví
-        if ($order['payment_method'] === 'wallet' && $order['payment_status'] === 'paid') {
-            $this->load->model('Wallet_model');
-            $this->Wallet_model->refund_order($order['buyer_id'], $order['seller_id'], $order_id, $amount);
-            $this->db->where('id', $order_id)->update('orders', ['payment_status' => 'refunded']);
+        if ($result !== TRUE) {
+            $this->session->set_flashdata('error', $result);
+            redirect('admin/disputes');
+            return;
         }
 
         // Gửi thông báo cho cả 2 bên qua chat
@@ -454,17 +482,15 @@ class Admin extends MY_Controller {
         }
 
         $admin_note = $this->input->post('admin_note', TRUE) ?: 'Admin đã xem xét và từ chối khiếu nại.';
-        $amount = $order['price'] * $order['quantity'];
 
-        // Cập nhật trạng thái đơn hàng sang completed
-        $this->Order_model->update_status($order_id, 'completed', [
+        // Hoàn tất đơn + giải ngân cho người bán (nếu trả bằng ví) trong một transaction
+        $result = $this->Order_model->complete_order($order_id, ['disputed'], [
             'reject_reason' => $order['reject_reason'] . "\n[ADMIN] Kết luận: " . $admin_note,
         ]);
-
-        // Giải ngân tiền cho người bán nếu đã thanh toán bằng ví
-        if ($order['payment_method'] === 'wallet' && $order['payment_status'] === 'paid') {
-            $this->load->model('Wallet_model');
-            $this->Wallet_model->release_escrow($order['seller_id'], $order_id, $amount);
+        if ($result !== TRUE) {
+            $this->session->set_flashdata('error', $result);
+            redirect('admin/disputes');
+            return;
         }
 
         // Gửi thông báo cho cả 2 bên qua chat
@@ -504,35 +530,47 @@ class Admin extends MY_Controller {
         }
 
         // Kiểm tra xem đơn hàng có phải đã từng phân xử tranh chấp không
-        if (strpos($order['reject_reason'], '[ADMIN] Kết luận:') === false) {
+        if (strpos((string) $order['reject_reason'], '[ADMIN] Kết luận:') === false) {
             $this->session->set_flashdata('error', 'Đơn hàng này chưa từng được Admin phân xử tranh chấp!');
             redirect('admin/disputes');
             return;
         }
 
         $admin_note = $this->input->post('admin_note', TRUE) ?: 'Ban Quản trị đã xem xét lại lý do và đảo ngược quyết định.';
-        $amount = $order['price'] * $order['quantity'];
         $current_status = $order['status'];
 
-        $this->db->trans_start();
+        // Đảo trạng thái, kho và tiền trong một transaction có khóa đơn: bấm hai lần không bị đảo tiền hai lần
+        $this->load->model('Wallet_model');
+        $result = $this->Order_model->change_order($order_id, [$current_status], function ($o) use ($current_status, $admin_note) {
+            $note = $o['reject_reason'] . "\n[ADMIN] Đảo ngược quyết định: " . $admin_note;
+            // Số tiền lấy từ giao dịch người mua đã trả, không lấy theo giá bài đăng
+            $amount = $this->Wallet_model->get_paid_amount($o['id']);
+
+            if ($current_status === 'completed') {
+                $this->Trade_model->increment_quantity($o['post_id'], $o['quantity']);
+                if ($o['payment_method'] === 'wallet') {
+                    $this->Wallet_model->reverse_dispute_wallets($o['buyer_id'], $o['seller_id'], $o['id'], $amount, 'buyer');
+                }
+                return ['status' => 'cancelled', 'reject_reason' => $note, 'payment_status' => 'refunded'];
+            }
+            if ($current_status === 'cancelled') {
+                if (!$this->Trade_model->decrement_quantity($o['post_id'], $o['quantity'])) {
+                    return 'Kho không còn đủ sách để khôi phục đơn này!';
+                }
+                if ($o['payment_method'] === 'wallet') {
+                    $this->Wallet_model->reverse_dispute_wallets($o['buyer_id'], $o['seller_id'], $o['id'], $amount, 'seller');
+                }
+                return ['status' => 'completed', 'reject_reason' => $note, 'payment_status' => 'paid'];
+            }
+            return 'Đơn hàng không ở trạng thái đảo ngược được!';
+        });
+        if ($result !== TRUE) {
+            $this->session->set_flashdata('error', $result);
+            redirect('admin/disputes');
+            return;
+        }
 
         if ($current_status === 'completed') {
-            // Trước đây giải ngân cho Seller -> Nay đảo ngược hoàn tiền cho Buyer
-            // Cập nhật trạng thái đơn hàng sang cancelled
-            $this->Order_model->update_status($order_id, 'cancelled', [
-                'reject_reason' => $order['reject_reason'] . "\n[ADMIN] Đảo ngược quyết định: " . $admin_note,
-                'payment_status' => 'refunded'
-            ]);
-
-            // Hoàn trả sách lại kho vì đơn bị hủy
-            $this->Trade_model->increment_quantity($order['post_id'], $order['quantity']);
-
-            // Xử lý ví
-            if ($order['payment_method'] === 'wallet') {
-                $this->load->model('Wallet_model');
-                $this->Wallet_model->reverse_dispute_wallets($order['buyer_id'], $order['seller_id'], $order_id, $amount, 'buyer');
-            }
-
             // Gửi tin nhắn qua Chat
             $admin_id = $this->session->userdata('user_id');
             $this->Message_model->send_message([
@@ -549,23 +587,7 @@ class Admin extends MY_Controller {
                 'content'     => "⚠️ [Thay đổi phán quyết] Ban Quản trị đã xem xét lại khiếu nại đơn hàng #" . $order_id . " \"" . $order['post_title'] . "\". Quyết định mới: Đồng ý khiếu nại của người mua. Lý do: " . $admin_note . ". Số tiền giải ngân trước đó đã bị thu hồi từ ví HCMUEPay của bạn.",
             ]);
 
-        } else if ($current_status === 'cancelled') {
-            // Trước đây hoàn tiền cho Buyer -> Nay đảo ngược giải ngân cho Seller
-            // Cập nhật trạng thái đơn hàng sang completed
-            $this->Order_model->update_status($order_id, 'completed', [
-                'reject_reason' => $order['reject_reason'] . "\n[ADMIN] Đảo ngược quyết định: " . $admin_note,
-                'payment_status' => 'paid'
-            ]);
-
-            // Trừ lại sách vì đơn đã được hoàn thành lại
-            $this->Trade_model->decrement_quantity($order['post_id'], $order['quantity']);
-
-            // Xử lý ví
-            if ($order['payment_method'] === 'wallet') {
-                $this->load->model('Wallet_model');
-                $this->Wallet_model->reverse_dispute_wallets($order['buyer_id'], $order['seller_id'], $order_id, $amount, 'seller');
-            }
-
+        } else {
             // Gửi tin nhắn qua Chat
             $admin_id = $this->session->userdata('user_id');
             $this->Message_model->send_message([
@@ -583,8 +605,6 @@ class Admin extends MY_Controller {
             ]);
         }
 
-        $this->db->trans_complete();
-
         $this->session->set_flashdata('success', '✅ Đã đảo ngược phán quyết tranh chấp đơn hàng #' . $order_id . ' thành công!');
         redirect('admin/disputes');
     }
@@ -598,7 +618,7 @@ class Admin extends MY_Controller {
         
         $data['flagged_comments'] = $this->db->where('moderation_status', 'flagged')->get('comments')->result_array();
         foreach($data['flagged_comments'] as &$comment) {
-            $comment['user'] = $this->db->where('id', $comment['user_id'])->get('users')->row_array();
+            $comment['user'] = $this->db->select('id, username, full_name, avatar')->where('id', $comment['user_id'])->get('users')->row_array();
             $comment['post'] = $this->db->where('id', $comment['post_id'])->get('posts')->row_array();
         }
         

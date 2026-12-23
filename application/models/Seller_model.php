@@ -10,7 +10,10 @@ class Seller_model extends CI_Model {
 
     // Lấy thông tin public của seller
     public function get_seller_info($seller_id) {
-        return $this->db->get_where('users', ['id' => $seller_id])->row_array();
+        // Chỉ chọn đúng những cột được công khai. SELECT * sẽ kéo theo email, mật khẩu băm, quyền...
+        $this->db->select('id, username, full_name, avatar, role, phone_visible, show_sold_history, created_at');
+        $this->db->select('IF(phone_visible = 1, phone, NULL) AS phone', FALSE);
+        return $this->db->get_where('users', ['id' => (int) $seller_id])->row_array();
     }
 
     // Lấy sách đang bán của seller (tab Đang bán)

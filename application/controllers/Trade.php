@@ -15,6 +15,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Trade extends MY_Controller {
 
+    protected $post_only = ['create', 'update_status', 'delete', 'update'];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Trade_model', 'Comment_model', 'Rating_model', 'Message_model', 'Order_model', 'Setting_model']);
@@ -101,14 +103,15 @@ class Trade extends MY_Controller {
 
     // Chi tiết bài đăng + bình luận
     public function detail($id) {
-        $data['post']       = $this->Trade_model->get_post_detail($id);
+        $data['post'] = $this->Trade_model->get_post_detail($id);
+
+        // Bài chưa duyệt trả về 404 như thể không tồn tại, để người khác không dò ID mà xem trước được
+        if (!$data['post'] || !Trade_model::can_view($data['post'], $this->session->userdata('user_id'), $this->session->userdata('role'))) {
+            show_404();
+        }
         $data['categories'] = $this->Trade_model->get_categories();
         $data['comments']   = $this->Comment_model->get_comments_by_post($id);
         $data['additional_images'] = $this->Trade_model->get_post_images($id);
-
-        if (!$data['post']) {
-            show_404();
-        }
 
         $data['has_rated'] = FALSE;
         $data['post_reviews'] = $this->Rating_model->get_ratings_for_post($id);
@@ -135,10 +138,10 @@ class Trade extends MY_Controller {
         
         $title    = $this->input->post('title', TRUE);
         $category = $this->input->post('category_id');
-        $price    = $this->input->post('price');
+        $price    = Trade_model::clean_price($this->input->post('price'));
 
-        if (empty($title) || empty($category) || !isset($price)) {
-            $this->session->set_flashdata('error', 'Vui lòng nhập tiêu đề, danh mục và giá sản phẩm!');
+        if (empty($title) || empty($category) || $price === FALSE) {
+            $this->session->set_flashdata('error', 'Vui lòng nhập tiêu đề, danh mục và giá hợp lệ (từ 0 đến 99.999.999đ)!');
             redirect('trade');
             return;
         }
@@ -146,7 +149,7 @@ class Trade extends MY_Controller {
         // Cấu hình upload thư mục assets/uploads/
         $upload_dir = FCPATH . 'assets/uploads/';
         if (!is_dir($upload_dir)) {
-            mkdir($upload_dir, 0777, TRUE);
+            mkdir($upload_dir, 0755, TRUE);
         }
 
         $config['upload_path']   = $upload_dir;
@@ -183,7 +186,7 @@ class Trade extends MY_Controller {
 
             $pdf_dir = FCPATH . 'assets/uploads/pdfs/';
             if (!is_dir($pdf_dir)) {
-                mkdir($pdf_dir, 0777, TRUE);
+                mkdir($pdf_dir, 0755, TRUE);
             }
 
             $pdf_config['upload_path']   = $pdf_dir;
@@ -243,11 +246,11 @@ class Trade extends MY_Controller {
 
         $post_data = [
             'user_id'        => $user_id,
-            'category_id'    => $this->input->post('category_id'),
-            'title'          => $this->input->post('title', TRUE),
+            'category_id'    => (int) $category,
+            'title'          => $title,
             'description'    => $this->input->post('description', TRUE),
-            'price'          => $this->input->post('price'),
-            'quantity'       => max(1, (int) $this->input->post('quantity')),
+            'price'          => $price,
+            'quantity'       => min(999, max(1, (int) $this->input->post('quantity'))),
             'item_condition' => in_array($this->input->post('item_condition'), ['new', 'used']) ? $this->input->post('item_condition') : 'used',
             'image_url'      => $image_url,
             'pdf_url'        => $pdf_url,
@@ -325,6 +328,14 @@ class Trade extends MY_Controller {
             $status = 'sold';
         }
 
+        // Chủ bài chỉ được đổi qua lại giữa "còn sách" và "đã pass". Bài đang chờ duyệt hoặc bị từ chối
+        // mà đổi được sang "available" thì coi như tự duyệt bài của mình.
+        if ($role !== 'admin' && !in_array($post['status'], $allowed_status, TRUE)) {
+            $this->session->set_flashdata('error', 'Bài này chưa được Admin duyệt nên chưa đổi trạng thái được!');
+            redirect('profile');
+            return;
+        }
+
         $this->Trade_model->update_status($id, $status);
         $msg = $status === 'sold' ? 'Đã chuyển trạng thái Đã Pass thành công!' : 'Đã khôi phục trạng thái Còn sách!';
         $this->session->set_flashdata('success', $msg);
@@ -344,6 +355,12 @@ class Trade extends MY_Controller {
         if ($post['user_id'] != $user_id && $role !== 'admin') {
             $this->session->set_flashdata('error', 'Bạn không có quyền xóa bài này!');
             redirect('trade');
+            return;
+        }
+
+        if ($this->Trade_model->has_live_or_finished_orders($id)) {
+            $this->session->set_flashdata('error', 'Bài này đã có đơn hàng nên không xóa được. Bạn có thể chuyển sang "Đã Pass" để ẩn khỏi trang chủ.');
+            redirect('trade/detail/' . $id);
             return;
         }
 
@@ -398,18 +415,18 @@ class Trade extends MY_Controller {
 
         $title       = $this->input->post('title', TRUE);
         $category_id = $this->input->post('category_id');
-        $price       = $this->input->post('price');
-        $quantity    = max(1, (int)$this->input->post('quantity'));
+        $price       = Trade_model::clean_price($this->input->post('price'));
+        $quantity    = min(999, max(1, (int)$this->input->post('quantity')));
 
-        if (empty($title) || empty($category_id)) {
-            $this->session->set_flashdata('error', 'Tiêu đề và Danh mục không được để trống!');
+        if (empty($title) || empty($category_id) || $price === FALSE) {
+            $this->session->set_flashdata('error', 'Tiêu đề, Danh mục không được để trống và giá phải từ 0 đến 99.999.999đ!');
             redirect('trade/edit/' . $id);
             return;
         }
 
         $update_data = [
             'title'          => $title,
-            'category_id'    => $category_id,
+            'category_id'    => (int) $category_id,
             'description'    => $this->input->post('description', TRUE),
             'item_condition' => in_array($this->input->post('item_condition'), ['new', 'used']) ? $this->input->post('item_condition') : 'used',
             'price'          => $price,
@@ -465,7 +482,7 @@ class Trade extends MY_Controller {
 
         // Khởi tạo thư mục & cấu hình upload chung
         $upload_dir = FCPATH . 'assets/uploads/';
-        if (!is_dir($upload_dir)) mkdir($upload_dir, 0777, TRUE);
+        if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, TRUE);
 
         $config['upload_path']   = $upload_dir;
         $config['allowed_types'] = 'gif|jpg|png|jpeg|webp';
@@ -499,7 +516,7 @@ class Trade extends MY_Controller {
             }
 
             $pdf_dir = FCPATH . 'assets/uploads/pdfs/';
-            if (!is_dir($pdf_dir)) mkdir($pdf_dir, 0777, TRUE);
+            if (!is_dir($pdf_dir)) mkdir($pdf_dir, 0755, TRUE);
 
             $pdf_config['upload_path']   = $pdf_dir;
             $pdf_config['allowed_types'] = 'pdf';

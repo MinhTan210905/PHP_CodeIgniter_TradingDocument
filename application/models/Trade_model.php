@@ -62,7 +62,12 @@ class Trade_model extends CI_Model
     // Read: Lấy toàn bộ bài đăng còn hàng (trang chủ — không hiện sold)
     public function get_all_posts($filters = [])
     {
-        $this->db->select('posts.*, users.username, users.full_name, users.phone, users.phone_visible, users.avatar,
+        // Bộ lọc đến từ URL: ?q[]=... sẽ thành mảng, chỉ nhận giá trị đơn
+        $filters = array_filter($filters, 'is_scalar');
+
+        // Số điện thoại chỉ ra khỏi database khi chủ tài khoản bật hiển thị
+        $this->db->select('IF(users.phone_visible = 1, users.phone, NULL) AS phone', FALSE);
+        $this->db->select('posts.*, users.username, users.full_name, users.phone_visible, users.avatar,
             categories.category_name, categories.icon as cat_icon,
             COALESCE(AVG(ratings.stars), 0) as avg_rating,
             COUNT(DISTINCT ratings.id) as total_ratings,
@@ -77,12 +82,12 @@ class Trade_model extends CI_Model
             $this->db->where('posts.category_id', $filters['category_id']);
         }
         if (!empty($filters['keyword'])) {
-            $keyword = trim($filters['keyword']);
+            $keyword = mb_substr(trim($filters['keyword']), 0, 100, 'UTF-8');
             $this->db->group_start();
             $this->db->like('posts.title', $keyword);
             
             // Tách từ để tìm kiếm tương đối (Match bất kỳ từ nào)
-            $words = explode(' ', $keyword);
+            $words = array_slice(explode(' ', $keyword), 0, 10);
             if (count($words) > 1) {
                 foreach ($words as $word) {
                     $word = trim($word);
@@ -213,7 +218,7 @@ class Trade_model extends CI_Model
             $this->db->like('posts.title', $keyword);
             
             // Tách từ để tìm kiếm tương đối (Match bất kỳ từ nào)
-            $words = explode(' ', $keyword);
+            $words = array_slice(explode(' ', $keyword), 0, 10);
             if (count($words) > 1) {
                 foreach ($words as $word) {
                     $word = trim($word);
@@ -241,7 +246,8 @@ class Trade_model extends CI_Model
     // Lấy chi tiết 1 bài đăng + bình luận
     public function get_post_detail($id)
     {
-        $this->db->select('posts.*, users.username, users.full_name, users.phone, users.phone_visible, users.id as seller_id, users.avatar,
+        $this->db->select('IF(users.phone_visible = 1, users.phone, NULL) AS phone', FALSE);
+        $this->db->select('posts.*, users.username, users.full_name, users.phone_visible, users.id as seller_id, users.avatar,
             categories.category_name,
             COALESCE(AVG(ratings.stars), 0) as avg_rating,
             COUNT(DISTINCT ratings.id) as total_ratings');
@@ -294,24 +300,46 @@ class Trade_model extends CI_Model
         return $this->db->insert('posts', $data);
     }
 
-    // Update: Trừ số lượng khi pass, tự chuyển sold nếu hết
+    // Update: Trừ số lượng khi pass, tự chuyển sold nếu hết. Trả về FALSE nếu không đủ sách.
+    // Kiểm tra và trừ trong cùng một câu lệnh để hai đơn xác nhận cùng lúc không bán trùng một cuốn.
     public function decrement_quantity($post_id, $qty = 1) {
-        $post = $this->get_post_by_id($post_id);
-        if (!$post) return false;
-        $new_qty = max(0, (int)$post['quantity'] - $qty);
-        $new_status = ($new_qty <= 0) ? 'sold' : 'available';
-        $this->db->where('id', $post_id);
-        return $this->db->update('posts', ['quantity' => $new_qty, 'status' => $new_status]);
+        $this->db->query(
+            "UPDATE posts SET status = IF(quantity <= ?, 'sold', status), quantity = quantity - ? WHERE id = ? AND quantity >= ?",
+            [(int) $qty, (int) $qty, (int) $post_id, (int) $qty]
+        );
+        return $this->db->affected_rows() === 1;
     }
 
     // Update: Cộng lại số lượng khi hủy đơn, tự chuyển available nếu trước đó là sold
     public function increment_quantity($post_id, $qty = 1) {
-        $post = $this->get_post_by_id($post_id);
-        if (!$post) return false;
-        $new_qty = (int)$post['quantity'] + $qty;
-        $new_status = ($post['status'] === 'sold') ? 'available' : $post['status'];
-        $this->db->where('id', $post_id);
-        return $this->db->update('posts', ['quantity' => $new_qty, 'status' => $new_status]);
+        return $this->db->query(
+            "UPDATE posts SET quantity = quantity + ?, status = IF(status = 'sold', 'available', status) WHERE id = ?",
+            [(int) $qty, (int) $post_id]
+        );
+    }
+
+    // Giá phải là số từ 0 đến 99.999.999. Trước đây giá âm vẫn lưu được, và "mua" sách giá âm thì ví được cộng tiền.
+    // Trả về FALSE nếu giá không hợp lệ.
+    public static function clean_price($raw) {
+        if (!is_string($raw) || !preg_match('/^\d{1,8}(\.\d{1,2})?$/', trim($raw))) {
+            return FALSE;
+        }
+        return (float) $raw;
+    }
+
+    // Bài chờ duyệt / bị từ chối chỉ chủ bài và admin được xem
+    public static function can_view($post, $user_id, $role) {
+        return in_array($post['status'], ['available', 'sold'], TRUE)
+            || $role === 'admin'
+            || ($user_id && (int) $post['user_id'] === (int) $user_id);
+    }
+
+    // Xóa bài sẽ xóa luôn đơn hàng, đánh giá và dấu vết tiền liên quan (ON DELETE CASCADE),
+    // nên bài đã phát sinh đơn chưa bị hủy thì không cho xóa.
+    public function has_live_or_finished_orders($post_id) {
+        return $this->db->where('post_id', $post_id)
+                        ->where_not_in('status', ['rejected', 'cancelled'])
+                        ->count_all_results('orders') > 0;
     }
 
     // Update: Chuyển trạng thái thủ công
