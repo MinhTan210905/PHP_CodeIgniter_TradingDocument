@@ -1,0 +1,7 @@
+# Code nội bộ, không cho truy cập trực tiếp từ trình duyệt
+<IfModule authz_core_module>
+	Require all denied
+</IfModule>
+<IfModule !authz_core_module>
+	Deny from all
+</IfModule>

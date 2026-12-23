@@ -13,7 +13,7 @@ $autoload['libraries'] = array('session', 'database');
 |  Auto-load Helper Files
 | -------------------------------------------------------------------
 */
-$autoload['helper'] = array('url');
+$autoload['helper'] = array('url', 'app_security');
 
 /*
 | -------------------------------------------------------------------/*

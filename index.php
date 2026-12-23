@@ -75,7 +75,9 @@ if (file_exists(__DIR__.'/.env')) {
  *
  * NOTE: If you change these, also change the error_reporting() code below
  */
-	define('ENVIRONMENT', isset($_SERVER['CI_ENV']) ? $_SERVER['CI_ENV'] : 'development');
+	// BẢO MẬT: mặc định là 'production' để lỗi PHP/SQL không bao giờ hiện ra cho người lạ.
+	// Khi code trên máy mình, đặt CI_ENV="development" trong file .env để xem lỗi.
+	define('ENVIRONMENT', ! empty($_SERVER['CI_ENV']) ? $_SERVER['CI_ENV'] : 'production');
 
 /*
  *---------------------------------------------------------------

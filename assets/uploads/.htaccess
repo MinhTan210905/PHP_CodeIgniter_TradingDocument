@@ -1,0 +1,4 @@
+# File người dùng tải lên: chỉ được xem, không bao giờ được chạy như code
+<FilesMatch "(?i)\.(php\d?|phtml|phar|phps|cgi|pl|py|sh|html?|svg|js)$">
+    Require all denied
+</FilesMatch>
