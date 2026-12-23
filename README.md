@@ -58,7 +58,12 @@ git clone https://github.com/nmdai679/PHP_CodeIgniter_TradingDocument.git
 ### Bước 3: Thiết lập Môi trường (.env)
 Hệ thống sử dụng các dịch vụ bên thứ 3 (Gửi Email, AI, Thanh toán):
 1. Tại thư mục gốc, copy file `.env.example` thành file `.env`.
-2. Mở `.env` lên và điền các API Key tương ứng:
+2. Khi chạy trên máy của bạn, sửa hai dòng này để thấy lỗi và nạp được tiền ảo (web thật thì **không** sửa):
+```env
+CI_ENV="development"
+WALLET_DEMO_MODE="true"
+```
+3. Điền các API Key tương ứng:
 ```env
 # 1. Cấu hình Email SMTP (Bắt buộc để đăng ký tài khoản)
 SMTP_USER="dia_chi_gmail_cua_ban@gmail.com"
@@ -74,11 +79,10 @@ PAYOS_CHECKSUM_KEY="your_checksum_key"
 ```
 
 ### Bước 4: Cấu hình Đường dẫn (Base URL)
-Mở file `application/config/config.php` và tinh chỉnh lại dòng:
-```php
-$config['base_url'] = 'http://localhost/PHP_CodeIgniter_TradingDocument/';
+Chạy trên `localhost` thì không cần sửa gì, web tự nhận đường dẫn. Khi đưa lên mạng, điền địa chỉ web vào `.env`:
+```env
+APP_URL="https://ten-mien-cua-ban/"
 ```
-*(Đảm bảo tên thư mục khớp chính xác với tên thư mục bạn đặt trong htdocs)*
 
 ### Bước 5: Khởi chạy
 Mở trình duyệt bất kì và truy cập: 👉 `http://localhost/PHP_CodeIgniter_TradingDocument`
@@ -91,6 +95,33 @@ Mở trình duyệt bất kì và truy cập: 👉 `http://localhost/PHP_CodeIgn
 | :--- | :--- | :--- |
 | **Quản Trị Viên (Admin)** | `admin@hcmue.edu.vn` | `password` |
 | **Người Dùng Thường** | `nva@student.hcmue.edu.vn` | `password` |
+
+> ⚠️ Các tài khoản này ai đọc README cũng biết, nên chỉ dùng trên máy của bạn. Ở chế độ `production`, tài khoản admin còn mật khẩu mẫu sẽ không đăng nhập được.
+
+---
+
+## 🔒 Bảo Mật (Security)
+
+### Web đang bảo vệ những gì
+- **Ví và đơn hàng:** giá được chốt lúc đặt mua; trừ tiền, trừ kho, giải ngân và hoàn tiền đều chạy trong một transaction có khóa dòng, nên bấm nhiều lần cùng lúc cũng chỉ tính một lần.
+- **Nạp tiền PayOS:** mỗi lệnh nạp gắn với một tài khoản và chỉ cộng tiền một lần, sau khi máy chủ hỏi lại PayOS qua kết nối có kiểm tra chứng chỉ.
+- **Giao sách:** chỉ người mua thấy mã OTP/QR; nhập sai 5 lần thì phải đợi 15 phút.
+- **Tài khoản:** giới hạn số lần đăng nhập và nhập OTP; đổi mật khẩu, khóa tài khoản hay đổi quyền có hiệu lực ngay trên mọi thiết bị.
+- **Thao tác thay đổi dữ liệu:** chỉ nhận `POST` kèm CSRF token. REST API cần header `X-CSRF-Token`, giá trị là `csrf_token` mà `/api/auth/login` trả về.
+- **Chat realtime:** mỗi người một kênh Pusher riêng, máy chủ ký duyệt trước khi nghe được.
+- **File:** `.env`, `.git`, `database.sql`, log và mã nguồn không tải về được; thư mục `assets/uploads` không chạy được code.
+
+### Trước khi đưa lên mạng
+1. Trong `.env`: `CI_ENV="production"`, `WALLET_DEMO_MODE="false"`, điền `APP_URL` và `CRON_TOKEN`.
+2. Đổi tài khoản admin mẫu: trong phpMyAdmin, mở bảng `users`, sửa `email` của admin thành email thật của bạn, rồi vào web bấm **Quên mật khẩu** để đặt mật khẩu mới. Xóa các tài khoản mẫu còn lại.
+3. Mở thử `https://ten-mien-cua-ban/.env` và `/database.sql`. Cả hai phải báo **403**.
+4. Mọi khóa từng nằm trong code hoặc trong lịch sử Git đều coi như đã lộ: tạo khóa mới, đừng dùng lại.
+
+### Nâng cấp web đang chạy
+1. Sao lưu database (phpMyAdmin → **Export**).
+2. Import `database/upgrade_security.sql` vào database đang dùng. Cuối file có phần tự kiểm tra: nếu hiện ra dòng nào thì admin cần xem lại ví hoặc bài đăng đó.
+3. Tải code mới lên, thêm các dòng mới của `.env.example` vào `.env`, rồi chạy `composer install`.
+4. Mọi người sẽ phải đăng nhập lại một lần.
 
 ---
 
