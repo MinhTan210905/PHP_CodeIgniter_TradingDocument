@@ -9,9 +9,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Rating extends MY_Controller {
 
+    protected $post_only = ['add'];
+
     public function __construct() {
         parent::__construct();
-        $this->load->model(['Rating_model', 'Trade_model']);
+        $this->load->model(['Rating_model', 'Trade_model', 'Order_model']);
         $this->load->library('session');
         $this->load->helper(['url']);
     }
@@ -43,6 +45,15 @@ class Rating extends MY_Controller {
             return;
         }
 
+        // Chỉ người đã mua xong mới được chấm sao. Nếu không, ai cũng tạo được đánh giá ảo để dìm người khác
+        // hoặc tự nâng sao cho mình (sao cao còn được tự động duyệt bài).
+        $order = $this->Order_model->has_completed_order($post_id, $reviewer_id);
+        if (!$order) {
+            $this->session->set_flashdata('error', 'Bạn chỉ đánh giá được sau khi đã mua và nhận sách này!');
+            redirect('trade/detail/' . $post_id);
+            return;
+        }
+
         $stars = (int) $this->input->post('stars');
         if ($stars < 1 || $stars > 5) {
             redirect('trade/detail/' . $post_id);
@@ -53,6 +64,7 @@ class Rating extends MY_Controller {
             'reviewer_id' => $reviewer_id,
             'seller_id'   => $post['user_id'],
             'post_id'     => $post_id,
+            'order_id'    => $order['id'],
             'stars'       => $stars,
             'comment'     => $this->input->post('comment', TRUE)
         ]);

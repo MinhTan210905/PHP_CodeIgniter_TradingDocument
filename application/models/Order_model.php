@@ -25,18 +25,162 @@ class Order_model extends CI_Model {
         }
     }
 
-    // Tạo đơn hàng mới (người mua gửi yêu cầu)
+    // Giá đã chốt của đơn; đơn tạo trước khi có cột unit_price thì dùng tạm giá bài đăng
+    const AGREED_PRICE = 'COALESCE(orders.unit_price, posts.price) AS price';
+    // Các trạng thái mà sách đã bị trừ khỏi kho
+    const STOCK_TAKEN = ['confirmed', 'processing', 'delivering', 'disputed'];
+    // Các trạng thái đơn còn đang chạy, chưa được xóa bài hay xóa tài khoản liên quan
+    const OPEN = ['pending', 'confirmed', 'processing', 'delivering', 'disputed'];
+
+    // Tạo đơn hàng mới (người mua gửi yêu cầu). $data phải có 'unit_price': giá được chốt ngay lúc này,
+    // về sau người bán sửa giá bài đăng cũng không ảnh hưởng đơn đã đặt.
     public function create_order($data) {
         $this->db->insert('orders', $data);
         return $this->db->insert_id();
     }
 
+    // =========================================================
+    // ĐỔI TRẠNG THÁI ĐƠN (kèm kho sách và tiền)
+    //
+    // Mỗi hàm dưới là một transaction: khóa dòng đơn hàng (FOR UPDATE), kiểm tra lại trạng thái, rồi mới
+    // đổi trạng thái + kho + tiền cùng lúc. Bấm hai lần hoặc gửi hai request song song thì request sau
+    // phải chờ, và khi tới lượt nó thấy trạng thái đã đổi nên bị từ chối. Trả về TRUE hoặc câu báo lỗi.
+    // =========================================================
+
+    /** Người bán xác nhận: pending -> confirmed và trừ kho. */
+    public function confirm_order($id, $seller_id) {
+        return $this->change_order($id, ['pending'], function ($order) use ($seller_id) {
+            if ((int) $order['seller_id'] !== (int) $seller_id) {
+                return 'Không thể xác nhận đơn hàng này!';
+            }
+            if (!$this->Trade_model->decrement_quantity($order['post_id'], $order['quantity'])) {
+                return '❌ Không đủ sách trong kho để xác nhận!';
+            }
+            return ['status' => 'confirmed'];
+        });
+    }
+
+    /** Người mua chọn cách trả tiền: confirmed -> processing, trả bằng ví thì tạm giữ tiền. */
+    public function checkout_order($id, $buyer_id, $method) {
+        return $this->change_order($id, ['confirmed'], function ($order) use ($buyer_id, $method) {
+            if ((int) $order['buyer_id'] !== (int) $buyer_id || $order['payment_status'] !== 'unpaid') {
+                return 'Đơn hàng không hợp lệ để thanh toán.';
+            }
+            if ($method === 'wallet') {
+                $this->load->model('Wallet_model');
+                $paid = $this->Wallet_model->hold_payment(
+                    $order['buyer_id'], $order['seller_id'], $order['id'], $order['price'] * $order['quantity']
+                );
+                if ($paid !== TRUE) {
+                    return $paid;
+                }
+            }
+            return self::new_handover_code() + [
+                'status'         => 'processing',
+                'payment_method' => $method,
+                'payment_status' => $method === 'wallet' ? 'paid' : 'unpaid',
+                'unit_price'     => $order['price'],
+            ];
+        });
+    }
+
+    /** Hoàn tất đơn: tiền tạm giữ về ví người bán. */
+    public function complete_order($id, array $from, array $extra = []) {
+        return $this->change_order($id, $from, function ($order) use ($extra) {
+            if ($order['payment_method'] === 'wallet' && $order['payment_status'] === 'paid') {
+                $this->load->model('Wallet_model');
+                if (!$this->Wallet_model->release_escrow($order['id'])) {
+                    return 'Không tìm thấy khoản tiền tạm giữ của đơn này. Vui lòng liên hệ Admin.';
+                }
+            }
+            return ['status' => 'completed', 'qr_token' => NULL, 'otp_code' => NULL] + $extra;
+        });
+    }
+
+    /** Hủy hoặc từ chối đơn: trả sách về kho, trả tiền về ví người mua. */
+    public function cancel_order($id, array $from, $to = 'cancelled', array $extra = []) {
+        return $this->change_order($id, $from, function ($order) use ($to, $extra) {
+            $update = ['status' => $to, 'qr_token' => NULL, 'otp_code' => NULL] + $extra;
+            if (in_array($order['status'], self::STOCK_TAKEN, TRUE)) {
+                $this->Trade_model->increment_quantity($order['post_id'], $order['quantity']);
+            }
+            if ($order['payment_method'] === 'wallet' && $order['payment_status'] === 'paid') {
+                $this->load->model('Wallet_model');
+                if (!$this->Wallet_model->refund_order($order['buyer_id'], $order['id'])) {
+                    return 'Không tìm thấy khoản tiền tạm giữ của đơn này. Vui lòng liên hệ Admin.';
+                }
+                $update['payment_status'] = 'refunded';
+            }
+            return $update;
+        });
+    }
+
+    /** Người mua khiếu nại: tiền tiếp tục được giữ, mã giao nhận cũ hết tác dụng. */
+    public function dispute_order($id, $reason) {
+        return $this->change_order($id, ['confirmed', 'processing', 'delivering'], function () use ($reason) {
+            return ['status' => 'disputed', 'reject_reason' => $reason, 'qr_token' => NULL, 'otp_code' => NULL];
+        });
+    }
+
+    /**
+     * Khung chung: khóa đơn, kiểm tra trạng thái, chạy $decide, lưu kết quả.
+     * $decide trả về mảng cột cần cập nhật, hoặc chuỗi báo lỗi để hủy toàn bộ.
+     */
+    public function change_order($id, array $from, callable $decide) {
+        $this->load->model('Trade_model');
+        $this->db->trans_begin();
+
+        $this->db->query('SELECT id FROM orders WHERE id = ? FOR UPDATE', [(int) $id]);
+        $order  = $this->get_order_by_id($id);
+        $update = ($order && in_array($order['status'], $from, TRUE))
+                ? $decide($order)
+                : 'Đơn hàng này không còn ở trạng thái cho phép thao tác. Vui lòng tải lại trang.';
+
+        if (is_array($update)) {
+            $this->db->where('id', (int) $id)->update('orders', $update);
+        }
+        if (!is_array($update) || $this->db->trans_status() === FALSE) {
+            $this->db->trans_rollback();
+            return is_string($update) ? $update : 'Lỗi hệ thống, thao tác đã được hủy. Vui lòng thử lại.';
+        }
+        $this->db->trans_commit();
+        return TRUE;
+    }
+
+    /** Mã giao nhận mới. random_int/random_bytes không đoán trước được, khác với rand() và uniqid(). */
+    public static function new_handover_code() {
+        return [
+            'qr_token'       => bin2hex(random_bytes(32)),
+            'otp_code'       => str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT),
+            'otp_created_at' => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    /**
+     * Mã QR/OTP là bằng chứng người mua ĐÃ NHẬN SÁCH, nên chỉ người mua được thấy.
+     * Phải gọi hàm này trước khi đưa đơn hàng ra view hoặc API.
+     */
+    public static function hide_handover_code(array $order, $viewer_id) {
+        if ((int) $order['buyer_id'] !== (int) $viewer_id) {
+            unset($order['qr_token'], $order['otp_code'], $order['otp_created_at']);
+        }
+        return $order;
+    }
+
+    // Còn đơn đang chạy liên quan đến user này (mua hoặc bán)?
+    public function user_has_open_orders($user_id) {
+        return $this->db->group_start()->where('buyer_id', $user_id)->or_where('seller_id', $user_id)->group_end()
+                        ->where_in('status', self::OPEN)->count_all_results('orders') > 0;
+    }
+
     // Lấy đơn theo ID (kèm thông tin đầy đủ)
     public function get_order_by_id($id) {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price, posts.quantity as post_quantity,
-            seller.full_name as seller_name, seller.username as seller_username, seller.phone as seller_phone, seller.avatar as seller_avatar,
+            posts.title as post_title, posts.image_url, posts.quantity as post_quantity,
+            seller.full_name as seller_name, seller.username as seller_username, seller.avatar as seller_avatar,
             buyer.full_name  as buyer_name,  buyer.username  as buyer_username, buyer.avatar as buyer_avatar');
+        $this->db->select('IF(seller.phone_visible = 1, seller.phone, NULL) AS seller_phone', FALSE);
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id    = orders.post_id',    'left');
         $this->db->join('users seller','seller.id   = orders.seller_id',  'left');
@@ -48,8 +192,9 @@ class Order_model extends CI_Model {
     // Lấy đơn mua của 1 user (tab Mua)
     public function get_orders_as_buyer($buyer_id) {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price,
+            posts.title as post_title, posts.image_url,
             seller.full_name as seller_name, seller.username as seller_username, seller.avatar as seller_avatar');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id  = orders.post_id',   'left');
         $this->db->join('users seller','seller.id = orders.seller_id', 'left');
@@ -61,8 +206,9 @@ class Order_model extends CI_Model {
     // Lấy đơn bán của 1 user (tab Bán)
     public function get_orders_as_seller($seller_id) {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price,
+            posts.title as post_title, posts.image_url,
             buyer.full_name  as buyer_name,  buyer.username as buyer_username, buyer.avatar as buyer_avatar');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id = orders.post_id',   'left');
         $this->db->join('users buyer', 'buyer.id = orders.buyer_id',  'left');
@@ -85,13 +231,6 @@ class Order_model extends CI_Model {
         $this->db->where('buyer_id', $buyer_id);
         $this->db->where('status',   'completed');
         return $this->db->get('orders')->row_array();
-    }
-
-    // Cập nhật trạng thái đơn
-    public function update_status($id, $status, $extra = []) {
-        $data = array_merge(['status' => $status], $extra);
-        $this->db->where('id', $id);
-        return $this->db->update('orders', $data);
     }
 
     // Đếm đơn pending cho seller (thông báo)
@@ -136,9 +275,10 @@ class Order_model extends CI_Model {
     // [ADMIN] Lấy tất cả đơn hoàn thành (để kiểm duyệt thanh toán)
     public function get_completed_orders() {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price,
+            posts.title as post_title, posts.image_url,
             seller.full_name as seller_name, seller.username as seller_username,
             buyer.full_name  as buyer_name,  buyer.username  as buyer_username');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id    = orders.post_id',   'left');
         $this->db->join('users seller','seller.id   = orders.seller_id', 'left');
@@ -150,6 +290,7 @@ class Order_model extends CI_Model {
     // Lấy các đơn hàng đang giao (delivering) trên 24h
     public function get_delivering_over_24h() {
         $this->db->select('orders.*, posts.title as post_title');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts', 'posts.id = orders.post_id', 'left');
         $this->db->where('orders.status', 'delivering');
@@ -171,9 +312,10 @@ class Order_model extends CI_Model {
     // [ADMIN] Lấy tất cả đơn đang tranh chấp (để Admin phân xử)
     public function get_disputed_orders() {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price,
+            posts.title as post_title, posts.image_url,
             seller.full_name as seller_name, seller.username as seller_username,
             buyer.full_name  as buyer_name,  buyer.username  as buyer_username');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id    = orders.post_id',   'left');
         $this->db->join('users seller','seller.id   = orders.seller_id', 'left');
@@ -186,9 +328,10 @@ class Order_model extends CI_Model {
     // [ADMIN] Lấy lịch sử tất cả đơn hàng đã được phân xử tranh chấp xong
     public function get_resolved_disputes() {
         $this->db->select('orders.*, 
-            posts.title as post_title, posts.image_url, posts.price,
+            posts.title as post_title, posts.image_url,
             seller.full_name as seller_name, seller.username as seller_username,
             buyer.full_name  as buyer_name,  buyer.username  as buyer_username');
+        $this->db->select(self::AGREED_PRICE, FALSE);
         $this->db->from('orders');
         $this->db->join('posts',       'posts.id    = orders.post_id',   'left');
         $this->db->join('users seller','seller.id   = orders.seller_id', 'left');
