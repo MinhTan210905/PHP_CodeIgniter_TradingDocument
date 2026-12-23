@@ -11,6 +11,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Profile extends MY_Controller {
 
+    protected $post_only = ['update_info', 'toggle_phone', 'update_phone', 'delete_account', 'change_password'];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Auth_model', 'Trade_model', 'Rating_model', 'Message_model']);
@@ -65,7 +67,7 @@ class Profile extends MY_Controller {
         if (!empty($_FILES['avatar']['name'])) {
             $upload_dir = FCPATH . 'assets/uploads/avatars/';
             if (!is_dir($upload_dir)) {
-                mkdir($upload_dir, 0777, TRUE);
+                mkdir($upload_dir, 0755, TRUE);
             }
 
             $config['upload_path']   = $upload_dir;
@@ -149,6 +151,13 @@ class Profile extends MY_Controller {
             return;
         }
 
+        $this->load->model('Order_model');
+        if ($this->Order_model->user_has_open_orders($user_id)) {
+            $this->session->set_flashdata('error', 'Bạn còn đơn hàng đang xử lý. Hãy hoàn tất hoặc hủy đơn trước khi xóa tài khoản!');
+            redirect('profile');
+            return;
+        }
+
         // Xóa tài khoản và huỷ session
         $this->Auth_model->delete_user($user_id);
         $this->session->set_flashdata('success', 'Tài khoản của bạn đã được xóa vĩnh viễn.');
@@ -177,6 +186,12 @@ class Profile extends MY_Controller {
             return;
         }
 
+        if ($problem = password_problem($new_password)) {
+            $this->session->set_flashdata('error', $problem);
+            redirect('profile');
+            return;
+        }
+
         $user = $this->Auth_model->get_user_by_id($user_id);
         if (!password_verify($old_password, $user['password'])) {
             $this->session->set_flashdata('error', 'Mật khẩu cũ không chính xác!');
@@ -184,8 +199,11 @@ class Profile extends MY_Controller {
             return;
         }
 
-        $this->Auth_model->update_user($user_id, ['password' => password_hash($new_password, PASSWORD_DEFAULT)]);
-        $this->session->set_flashdata('success', '✅ Đã thay đổi mật khẩu thành công!');
+        $user['password'] = password_hash($new_password, PASSWORD_DEFAULT);
+        $this->Auth_model->update_user($user_id, ['password' => $user['password']]);
+        // Giữ thiết bị này đăng nhập, mọi thiết bị khác tự đăng xuất (xem MY_Controller::refresh_login)
+        $this->start_user_session($user);
+        $this->session->set_flashdata('success', '✅ Đã thay đổi mật khẩu thành công! Các thiết bị khác đã được đăng xuất.');
         redirect('profile');
     }
 }
