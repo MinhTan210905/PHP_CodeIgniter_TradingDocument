@@ -9,16 +9,25 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Message extends MY_Controller {
 
+    protected $post_only = [
+        'send', 'send_ajax', 'send_meetup_ajax', 'respond_meetup_ajax',
+        'toggle_pin_ajax', 'toggle_mute_ajax', 'delete_chat_ajax', 'mark_read_ajax',
+    ];
+
     public function __construct() {
         parent::__construct();
         $this->load->model(['Message_model', 'Auth_model']);
-        $this->load->library('session');
+        $this->load->library(['session', 'realtime', 'rate_limiter']);
         $this->load->helper(['url']);
     }
 
     private function require_login() {
         if (!$this->session->userdata('logged_in')) {
             redirect('auth');
+        }
+        // Các hàm AJAX trong file này dùng echo json_encode: khai báo đúng kiểu để trình duyệt không hiểu nhầm là HTML
+        if ($this->input->is_ajax_request()) {
+            $this->output->set_content_type('application/json', 'utf-8');
         }
     }
 
@@ -27,36 +36,38 @@ class Message extends MY_Controller {
         $msg = $this->Message_model->get_message_by_id($msg_id);
         if (!$msg) return;
 
-        $app_id  = getenv('PUSHER_APP_ID') ?: (isset($_ENV['PUSHER_APP_ID']) ? $_ENV['PUSHER_APP_ID'] : '2159937');
-        $key     = getenv('PUSHER_KEY') ?: (isset($_ENV['PUSHER_KEY']) ? $_ENV['PUSHER_KEY'] : '430b3850d19e9367913c');
-        $secret  = getenv('PUSHER_SECRET') ?: (isset($_ENV['PUSHER_SECRET']) ? $_ENV['PUSHER_SECRET'] : '5e024e565d9097cc3d04');
-        $cluster = getenv('PUSHER_CLUSTER') ?: (isset($_ENV['PUSHER_CLUSTER']) ? $_ENV['PUSHER_CLUSTER'] : 'ap1');
-
-        if ($app_id && $key && $secret) {
-            if (file_exists(FCPATH . 'vendor/autoload.php')) {
-                try {
-                    require_once FCPATH . 'vendor/autoload.php';
-                    $options = array(
-                        'cluster' => $cluster,
-                        'useTLS' => true,
-                        'timeout' => 2 // Hạn chế tối đa việc treo request trên hosting miễn phí (như InfinityFree)
-                    );
-                    $pusher = new Pusher\Pusher($key, $secret, $app_id, $options);
-                    
-                    // Gửi sự kiện cho người nhận
-                    $pusher->trigger('chat-channel-' . $msg['receiver_id'], $event, ['message' => $msg]);
-                    
-                    // Nếu cần thông báo lại cho cả người gửi (thường dùng khi cập nhật trạng thái)
-                    if ($notify_sender) {
-                        $pusher->trigger('chat-channel-' . $msg['sender_id'], $event, ['message' => $msg]);
-                    }
-                } catch (\Throwable $e) {
-                    log_message('error', 'Pusher error: ' . $e->getMessage());
-                }
-            } else {
-                log_message('error', 'Pusher error: vendor/autoload.php not found');
-            }
+        $this->realtime->send_to_user($msg['receiver_id'], $event, ['message' => $msg]);
+        // Nếu cần thông báo lại cho cả người gửi (thường dùng khi cập nhật trạng thái)
+        if ($notify_sender) {
+            $this->realtime->send_to_user($msg['sender_id'], $event, ['message' => $msg]);
         }
+    }
+
+    /**
+     * Kiểm tra chung trước khi gửi tin nhắn hoặc lịch hẹn.
+     * @return string|null  Câu báo lỗi, hoặc NULL nếu gửi được.
+     */
+    private function sending_problem($receiver_id, $content) {
+        $me = (int) $this->session->userdata('user_id');
+        if (trim((string) $content) === '' || !$receiver_id) {
+            return 'Nội dung trống!';
+        }
+        if (mb_strlen($content, 'UTF-8') > 2000) {
+            return 'Tin nhắn dài tối đa 2000 ký tự!';
+        }
+        if ($receiver_id === $me || !$this->Auth_model->get_user_by_id($receiver_id)) {
+            return 'Người nhận không hợp lệ!';
+        }
+        if (!$this->rate_limiter->allow('message', $me, 30, 60)) {
+            return 'Bạn gửi quá nhanh. Vui lòng đợi một phút!';
+        }
+        return NULL;
+    }
+
+    // ID bài đăng gắn kèm tin nhắn, hoặc NULL nếu bài không tồn tại
+    private function attached_post_id() {
+        $post_id = (int) $this->input->post('post_id');
+        return $post_id && $this->db->where('id', $post_id)->count_all_results('posts') ? $post_id : NULL;
     }
 
     // Hộp thư đến
@@ -96,11 +107,11 @@ class Message extends MY_Controller {
     public function send() {
         $this->require_login();
         $sender_id   = $this->session->userdata('user_id');
-        $receiver_id = $this->input->post('receiver_id');
-        $content     = trim($this->input->post('content', TRUE));
-        $post_id     = $this->input->post('post_id') ?: NULL;
+        $receiver_id = (int) $this->input->post('receiver_id');
+        $content     = trim((string) $this->input->post('content', TRUE));
+        $post_id     = $this->attached_post_id();
 
-        if (empty($content) || !$receiver_id) {
+        if ($this->sending_problem($receiver_id, $content) !== NULL) {
             redirect('message/inbox');
             return;
         }
@@ -127,12 +138,12 @@ class Message extends MY_Controller {
         if (!$this->input->is_ajax_request()) { show_404(); }
 
         $sender_id   = $this->session->userdata('user_id');
-        $receiver_id = $this->input->post('receiver_id');
-        $content     = trim($this->input->post('content', TRUE));
-        $post_id     = $this->input->post('post_id') ?: NULL;
+        $receiver_id = (int) $this->input->post('receiver_id');
+        $content     = trim((string) $this->input->post('content', TRUE));
+        $post_id     = $this->attached_post_id();
 
-        if (empty($content) || !$receiver_id) {
-            echo json_encode(['status' => 'error', 'message' => 'Nội dung trống!']);
+        if ($problem = $this->sending_problem($receiver_id, $content)) {
+            echo json_encode(['status' => 'error', 'message' => $problem]);
             return;
         }
 
@@ -272,6 +283,7 @@ class Message extends MY_Controller {
         
         $messages = $this->Message_model->get_conversation($user_id, $other_id);
         $other_user = $this->Auth_model->get_user_by_id($other_id);
+        if (!$other_user) { show_404(); }
         
         echo json_encode([
             'status' => 'ok',
@@ -290,19 +302,29 @@ class Message extends MY_Controller {
         if (!$this->input->is_ajax_request()) { show_404(); }
 
         $sender_id   = $this->session->userdata('user_id');
-        $receiver_id = $this->input->post('receiver_id');
-        $post_id     = $this->input->post('post_id') ?: NULL;
-        $location    = trim($this->input->post('location', TRUE));
-        $date        = trim($this->input->post('date', TRUE));
-        $time        = trim($this->input->post('time', TRUE));
+        $receiver_id = (int) $this->input->post('receiver_id');
+        $post_id     = $this->attached_post_id();
+        $location    = trim((string) $this->input->post('location', TRUE));
+        $date        = trim((string) $this->input->post('date'));
+        $time        = trim((string) $this->input->post('time'));
 
         if (empty($receiver_id) || empty($location) || empty($date) || empty($time)) {
             echo json_encode(['status' => 'error', 'message' => 'Vui lòng nhập đầy đủ thông tin lịch hẹn!']);
             return;
         }
 
+        if ($problem = $this->sending_problem($receiver_id, $location)) {
+            echo json_encode(['status' => 'error', 'message' => $problem]);
+            return;
+        }
+
         // Tạo chuỗi DATETIME (YYYY-MM-DD HH:MM:00)
         $meetup_time = $date . ' ' . $time . ':00';
+        $parsed = DateTime::createFromFormat('Y-m-d H:i:s', $meetup_time);
+        if (!$parsed || $parsed->format('Y-m-d H:i:s') !== $meetup_time || mb_strlen($location, 'UTF-8') > 255) {
+            echo json_encode(['status' => 'error', 'message' => 'Thời gian hoặc địa điểm hẹn không hợp lệ!']);
+            return;
+        }
 
         $this->Message_model->send_message([
             'sender_id'       => $sender_id,

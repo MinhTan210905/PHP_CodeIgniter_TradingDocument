@@ -9,6 +9,7 @@ project.zip
 /assets/uploads/*
 !/assets/uploads/default.png
 !/assets/uploads/index.html
+!/assets/uploads/.htaccess
 
 # Environment / Database sensitive (Optional but professional)
 # /application/config/database.php

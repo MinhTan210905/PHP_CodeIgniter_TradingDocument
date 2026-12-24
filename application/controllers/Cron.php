@@ -18,8 +18,13 @@ class Cron extends MY_Controller {
     }
 
     public function run() {
-        // Có thể bảo vệ endpoint này bằng token hoặc giới hạn gọi liên tục nếu muốn.
-        // Ở đây được gọi tự do dạng ngầm bằng fetch.
+        // Tác vụ này giải ngân tiền và gửi email hàng loạt, nên chỉ chạy khi gọi từ dòng lệnh
+        // hoặc kèm đúng CRON_TOKEN trong .env:  https://ten-mien/cron/run?token=...
+        $token = $this->input->get('token');
+        $valid = env_value('CRON_TOKEN') !== '' && is_string($token) && hash_equals(env_value('CRON_TOKEN'), $token);
+        if (!is_cli() && !$valid) {
+            show_404();
+        }
 
         $this->process_auto_delivered();
         $this->process_auto_rating();
@@ -40,16 +45,10 @@ class Cron extends MY_Controller {
 
             // Sách đã được trừ số lượng từ lúc xác nhận đơn hàng (confirm)
 
-            // Cập nhật trạng thái
-            if ($order['payment_method'] === 'cod') {
-                $this->Order_model->update_status($order_id, 'completed', ['payment_status' => 'paid']);
-            } else {
-                $this->Order_model->update_status($order_id, 'completed');
-            }
-
-            // Nếu thanh toán qua ví, giải ngân cho người bán
-            if ($order['payment_method'] === 'wallet' && $order['payment_status'] === 'paid') {
-                $this->Wallet_model->release_escrow($order['seller_id'], $order_id, $order['price'] * $order['quantity']);
+            // Hoàn tất đơn và giải ngân trong một transaction; đơn vừa đổi trạng thái ở nơi khác thì bỏ qua
+            $extra = $order['payment_method'] === 'cod' ? ['payment_status' => 'paid'] : [];
+            if ($this->Order_model->complete_order($order_id, ['delivering'], $extra) !== TRUE) {
+                continue;
             }
 
             // Thông báo
@@ -73,6 +72,11 @@ class Cron extends MY_Controller {
         $orders = $this->Order_model->get_completed_unrated_over_24h();
 
         foreach ($orders as $order) {
+            // Bảng ratings chỉ cho mỗi người một đánh giá / bài, nên mua lại cùng bài thì bỏ qua
+            if ($this->Rating_model->has_rated($order['buyer_id'], $order['post_id'])) {
+                continue;
+            }
+
             // Thêm đánh giá 5 sao
             $this->Rating_model->add_rating([
                 'reviewer_id' => $order['buyer_id'],
@@ -85,7 +89,7 @@ class Cron extends MY_Controller {
 
             // Thông báo
             $this->Message_model->send_message([
-                'sender_id'   => 0, // 0 là hệ thống
+                'sender_id'   => $order['buyer_id'], // id 0 không có trong bảng users nên bị khóa ngoại từ chối
                 'receiver_id' => $order['seller_id'],
                 'post_id'     => $order['post_id'],
                 'content'     => "⭐ [Tự động] Hệ thống đã tự động đánh giá 5 sao cho giao dịch đơn hàng #" . $order['id'] . ". Cảm ơn bạn!",
@@ -164,7 +168,7 @@ class Cron extends MY_Controller {
     private function _send_wishlist_email($to_email, $to_name, $wish_title, $post_title, $price, $seller_name, $detail_url) {
         $this->load->library('email');
         $this->email->clear();
-        $this->email->from($this->config->item('smtp_user') ?? 'no-reply@hcmue.edu.vn', 'HCMUE BookSwap');
+        $this->email->from(env_value('SMTP_USER', 'no-reply@hcmue.edu.vn'), 'HCMUE BookSwap');
         $this->email->to($to_email);
         $this->email->subject('[HCMUE BookSwap] Sách bạn đang tìm đã có người đăng bán!');
 

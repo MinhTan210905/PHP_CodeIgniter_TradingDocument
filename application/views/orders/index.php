@@ -133,7 +133,7 @@ $active_tab = $active_tab ?? 'buy';
                                     <i class="fas fa-hourglass-half me-1"></i>Chờ giao hàng
                                 </span>
                             <?php elseif ($o['status'] === 'delivering'): ?>
-                                <a href="<?= site_url('orders/received/' . $o['id']) ?>"
+                                <a data-method="post" href="<?= site_url('orders/received/' . $o['id']) ?>"
                                    class="btn btn-sm btn-success rounded-3 fw-bold" style="font-size:0.78rem;"
                                    onclick="return confirm('Xác nhận đã nhận sách?');">
                                     <i class="fas fa-check me-1"></i>Đã nhận hàng
@@ -150,7 +150,7 @@ $active_tab = $active_tab ?? 'buy';
                                 </a>
                             <?php endif; ?>
                             <?php if ($o['status'] === 'pending'): ?>
-                                <a href="<?= site_url('orders/cancel/' . $o['id']) ?>"
+                                <a data-method="post" href="<?= site_url('orders/cancel/' . $o['id']) ?>"
                                    class="btn btn-sm btn-outline-danger rounded-3" style="font-size:0.78rem;"
                                    onclick="return confirm('Hủy yêu cầu mua này?');">
                                     <i class="fas fa-times me-1"></i>Hủy yêu cầu
@@ -162,7 +162,7 @@ $active_tab = $active_tab ?? 'buy';
                                 $seller_avatar = base_url($o['seller_avatar']);
                             }
                             ?>
-                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $o['seller_id'] ?>, '<?= htmlspecialchars($o['seller_name'], ENT_QUOTES) ?>', '<?= $seller_avatar ?>')"
+                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $o['seller_id'] ?>, <?= js_arg($o['seller_name']) ?>, <?= js_arg($seller_avatar) ?>)"
                                class="btn btn-sm btn-primary-hcmue rounded-3" style="font-size:0.78rem;">
                                 <i class="fas fa-comment me-1"></i>Nhắn tin
                             </a>
@@ -256,7 +256,7 @@ $active_tab = $active_tab ?? 'buy';
                                 <i class="fas fa-eye me-1"></i>Chi tiết
                             </a>
                             <?php if ($o['status'] === 'pending'): ?>
-                                <a href="<?= site_url('orders/confirm/' . $o['id']) ?>"
+                                <a data-method="post" href="<?= site_url('orders/confirm/' . $o['id']) ?>"
                                    class="btn btn-sm btn-success rounded-3 fw-bold" style="font-size:0.78rem;"
                                    onclick="return confirm('Xác nhận đơn hàng này?');">
                                     <i class="fas fa-check me-1"></i>Xác nhận
@@ -270,7 +270,7 @@ $active_tab = $active_tab ?? 'buy';
                                 <span class="text-warning fw-bold d-inline-flex align-items-center" style="font-size:0.78rem;background:#FFFBEB;padding:4px 10px;border-radius:6px;border:1px solid #FEF3C7;">
                                     <i class="fas fa-hourglass-half me-1"></i>Chờ người mua thanh toán/chọn PTTT
                                 </span>
-                                <a href="<?= site_url('orders/cancel/' . $o['id']) ?>"
+                                <a data-method="post" href="<?= site_url('orders/cancel/' . $o['id']) ?>"
                                    class="btn btn-sm btn-outline-secondary rounded-3 ms-2" style="font-size:0.78rem;"
                                    onclick="return confirm('Hủy đơn hàng này?');">
                                     <i class="fas fa-ban me-1"></i>Hủy
@@ -280,7 +280,7 @@ $active_tab = $active_tab ?? 'buy';
                                    class="btn btn-sm btn-success rounded-3 fw-bold" style="font-size:0.78rem;">
                                     <i class="fas fa-qrcode me-1"></i>Tiến hành giao (Quét QR)
                                 </a>
-                                <a href="<?= site_url('orders/cancel/' . $o['id']) ?>"
+                                <a data-method="post" href="<?= site_url('orders/cancel/' . $o['id']) ?>"
                                    class="btn btn-sm btn-outline-secondary rounded-3 ms-2" style="font-size:0.78rem;"
                                    onclick="return confirm('Hủy đơn hàng này?');">
                                     <i class="fas fa-ban me-1"></i>Hủy
@@ -296,7 +296,7 @@ $active_tab = $active_tab ?? 'buy';
                                 $buyer_avatar = base_url($o['buyer_avatar']);
                             }
                             ?>
-                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $o['buyer_id'] ?>, '<?= htmlspecialchars($o['buyer_name'], ENT_QUOTES) ?>', '<?= $buyer_avatar ?>')"
+                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $o['buyer_id'] ?>, <?= js_arg($o['buyer_name']) ?>, <?= js_arg($buyer_avatar) ?>)"
                                class="btn btn-sm btn-primary-hcmue rounded-3" style="font-size:0.78rem;">
                                 <i class="fas fa-comment me-1"></i>Nhắn tin
                             </a>

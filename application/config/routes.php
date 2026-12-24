@@ -128,6 +128,7 @@ $route['wishlist/toggle/(:num)']         = 'wishlist/toggle/$1';
 $route['wishlist/delete/(:num)']         = 'wishlist/delete/$1';
 
 // Cron Job (Tác vụ tự động)
+$route['realtime/auth']                  = 'realtime_auth/index';
 $route['cron/run']                       = 'cron/run';
 
 // Chatbot AI (Trợ lý ảo)
@@ -143,6 +144,7 @@ $route['message/mark_read/(:num)']       = 'message/mark_read_ajax/$1';
 // API — RESTful endpoints
 $route['api/auth/login']                 = 'api/login';
 $route['api/auth/register']              = 'api/register';
+$route['api/auth/verify-otp']            = 'api/verify_otp';
 $route['api/posts']                      = 'api/posts';
 $route['api/posts/search']               = 'api/search';
 $route['api/posts/detail/(:num)']        = 'api/detail/$1';

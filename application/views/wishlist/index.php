@@ -108,7 +108,7 @@
                         </div>
 
                         <!-- Toggle Switch -->
-                        <a href="<?= site_url('wishlist/toggle/' . $item['id']) ?>" 
+                        <a data-method="post" href="<?= site_url('wishlist/toggle/' . $item['id']) ?>" 
                            class="btn btn-sm rounded-pill px-3 fw-bold"
                            style="font-size:0.75rem;white-space:nowrap;
                                   background:<?= $item['is_active'] ? '#DBEAFE' : '#F3F4F6' ?>;
@@ -119,7 +119,7 @@
                         </a>
 
                         <!-- Nút Xóa -->
-                        <a href="<?= site_url('wishlist/delete/' . $item['id']) ?>"
+                        <a data-method="post" href="<?= site_url('wishlist/delete/' . $item['id']) ?>"
                            class="btn btn-sm btn-outline-danger rounded-pill px-2"
                            onclick="return confirm('Xóa mong muốn này khỏi danh sách?');"
                            title="Xóa mong muốn">

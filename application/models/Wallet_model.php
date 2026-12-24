@@ -71,47 +71,89 @@ class Wallet_model extends CI_Model {
         return $this->db->trans_status();
     }
 
+    /**
+     * Ghi lại một lệnh nạp PayOS trước khi chuyển người dùng sang trang thanh toán.
+     * @return int  orderCode duy nhất
+     */
+    public function create_deposit_order($user_id, $amount) {
+        $order_code = time() * 1000 + random_int(0, 999);
+        $this->db->insert('hcmuepay_deposits', [
+            'user_id' => $user_id, 'order_code' => $order_code, 'amount' => $amount,
+        ]);
+        return $order_code;
+    }
+
+    /** Lệnh nạp phải tồn tại VÀ thuộc về đúng người đang đăng nhập. */
+    public function get_deposit_order($order_code, $user_id) {
+        return $this->db->get_where('hcmuepay_deposits', [
+            'order_code' => $order_code, 'user_id' => (int) $user_id,
+        ])->row_array();
+    }
+
+    /**
+     * Cộng tiền cho một lệnh nạp PayOS, đúng một lần duy nhất.
+     * Câu UPDATE có điều kiện status = 'pending' nên hai request chạy cùng lúc thì chỉ một cái thắng.
+     */
+    public function complete_deposit_order(array $deposit) {
+        $this->db->trans_begin();
+        $this->db->where('id', $deposit['id'])->where('status', 'pending')
+                 ->update('hcmuepay_deposits', ['status' => 'completed', 'completed_at' => date('Y-m-d H:i:s')]);
+
+        $ok = $this->db->affected_rows() === 1
+           && $this->deposit($deposit['user_id'], $deposit['amount'],
+                             'Nạp tiền tự động qua PayOS (Mã: ' . $deposit['order_code'] . ')', $deposit['order_code']);
+        return $this->finish_transaction($ok);
+    }
+
+    private function finish_transaction($ok) {
+        if (!$ok || $this->db->trans_status() === FALSE) {
+            $this->db->trans_rollback();
+            return FALSE;
+        }
+        return $this->db->trans_commit();
+    }
+
     // =========================================================
-    // THANH TOÁN ĐƠN HÀNG (Trừ ví Buyer → Tạm giữ Escrow)
+    // TIỀN TẠM GIỮ (ESCROW)
+    //
+    // Khi người mua trả tiền, dòng giao dịch type='receive', status='pending' của người bán chính là
+    // "biên lai tạm giữ". Giải ngân hay hoàn tiền đều đọc SỐ TIỀN TỪ BIÊN LAI NÀY, không tính lại từ
+    // giá bài đăng (người bán sửa được giá). Biên lai chỉ dùng được một lần.
+    //
+    // Ba hàm dưới phải được gọi bên trong transaction của Order_model, sau khi đã khóa dòng đơn hàng.
     // =========================================================
 
     /**
-     * Thanh toán đơn hàng bằng ví: Trừ balance buyer, cộng holding_balance seller
-     * @param int   $buyer_id
-     * @param int   $seller_id
-     * @param int   $order_id
-     * @param float $amount
-     * @return bool|string  TRUE nếu thành công, string lỗi nếu thất bại
+     * Trừ ví người mua, đưa vào số dư tạm giữ của người bán.
+     * @return bool|string  TRUE nếu thành công, chuỗi báo lỗi nếu thất bại
      */
-    public function pay_order($buyer_id, $seller_id, $order_id, $amount) {
-        // Gọi get_or_create_wallet trước để đảm bảo ví tồn tại trước khi khóa
+    public function hold_payment($buyer_id, $seller_id, $order_id, $amount) {
+        $amount = (float) $amount;
+        if ($amount < 0) {
+            return 'Số tiền không hợp lệ!';
+        }
         $this->get_or_create_wallet($buyer_id);
         $this->get_or_create_wallet($seller_id);
-        
-        // Bắt đầu transaction để khóa row
-        $this->db->trans_start();
-        
-        // Khóa ví của buyer và seller bằng FOR UPDATE (Pessimistic Locking) để chống Race Condition
-        $buyer_wallet = $this->db->query("SELECT * FROM hcmuepay_wallets WHERE user_id = ? FOR UPDATE", array($buyer_id))->row_array();
-        $seller_wallet = $this->db->query("SELECT * FROM hcmuepay_wallets WHERE user_id = ? FOR UPDATE", array($seller_id))->row_array();
-        
-        // Kiểm tra số dư trên dòng đã được khóa an toàn
-        if ((float)$buyer_wallet['balance'] < (float)$amount) {
-            $this->db->trans_rollback(); // Huỷ transaction
+
+        // Khóa cả hai ví theo cùng một thứ tự (id tăng dần) để hai đơn chéo nhau không khóa chết lẫn nhau
+        $wallets = [];
+        $rows = $this->db->query(
+            'SELECT * FROM hcmuepay_wallets WHERE user_id IN (?, ?) ORDER BY id FOR UPDATE',
+            [(int) $buyer_id, (int) $seller_id]
+        )->result_array();
+        foreach ($rows as $row) {
+            $wallets[(int) $row['user_id']] = $row;
+        }
+        $buyer_wallet  = $wallets[(int) $buyer_id];
+        $seller_wallet = $wallets[(int) $seller_id];
+
+        if ((float) $buyer_wallet['balance'] < $amount) {
             return 'Số dư ví không đủ! Bạn cần nạp thêm ' . number_format($amount - $buyer_wallet['balance'], 0, ',', '.') . 'đ.';
         }
-        
-        // 1. Trừ balance người mua
-        $this->db->set('balance', 'balance - ' . (float)$amount, FALSE);
-        $this->db->where('id', $buyer_wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // 2. Cộng holding_balance người bán (tạm giữ)
-        $this->db->set('holding_balance', 'holding_balance + ' . (float)$amount, FALSE);
-        $this->db->where('id', $seller_wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // 3. Ghi lịch sử cho buyer (chi tiền)
+
+        $this->change_wallet($buyer_wallet['id'], -$amount, 0);
+        $this->change_wallet($seller_wallet['id'], 0, $amount);
+
         $this->db->insert('hcmuepay_transactions', [
             'wallet_id'   => $buyer_wallet['id'],
             'order_id'    => $order_id,
@@ -120,74 +162,38 @@ class Wallet_model extends CI_Model {
             'status'      => 'completed',
             'description' => 'Thanh toán đơn hàng #' . $order_id,
         ]);
-        
-        // 4. Ghi lịch sử cho seller (tạm giữ)
         $this->db->insert('hcmuepay_transactions', [
             'wallet_id'   => $seller_wallet['id'],
             'order_id'    => $order_id,
             'amount'      => $amount,
             'type'        => 'receive',
-            'status'      => 'pending', // chưa "completed" cho đến khi buyer xác nhận nhận sách
+            'status'      => 'pending', // biên lai tạm giữ
             'description' => 'Tạm giữ tiền đơn hàng #' . $order_id . ' (Chờ giao sách)',
         ]);
-        
-        $this->db->trans_complete();
-        return $this->db->trans_status() ? TRUE : 'Lỗi hệ thống khi xử lý thanh toán.';
+        return TRUE;
     }
 
-    // =========================================================
-    // GIẢI NGÂN (Buyer xác nhận nhận sách → Chuyển holding → balance Seller)
-    // =========================================================
-
-    /**
-     * Giải ngân khi đơn hàng hoàn thành
-     */
-    public function release_escrow($seller_id, $order_id, $amount) {
-        $seller_wallet = $this->get_or_create_wallet($seller_id);
-        
-        $this->db->trans_start();
-        
-        // Chuyển từ holding_balance → balance
-        $this->db->set('holding_balance', 'holding_balance - ' . (float)$amount, FALSE);
-        $this->db->set('balance', 'balance + ' . (float)$amount, FALSE);
-        $this->db->where('id', $seller_wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // Cập nhật transaction sang completed
-        $this->db->where('wallet_id', $seller_wallet['id']);
-        $this->db->where('order_id', $order_id);
-        $this->db->where('type', 'receive');
-        $this->db->where('status', 'pending');
-        $this->db->update('hcmuepay_transactions', ['status' => 'completed', 'description' => 'Nhận tiền đơn hàng #' . $order_id . ' (Đã giao sách thành công)']);
-        
-        $this->db->trans_complete();
-        return $this->db->trans_status();
+    /** Giao sách xong: chuyển tiền tạm giữ thành số dư khả dụng của người bán. */
+    public function release_escrow($order_id) {
+        $receipt = $this->take_receipt($order_id, 'completed', 'Nhận tiền đơn hàng #' . $order_id . ' (Đã giao sách thành công)');
+        if (!$receipt) {
+            return FALSE;
+        }
+        $this->change_wallet($receipt['wallet_id'], (float) $receipt['amount'], -(float) $receipt['amount']);
+        return TRUE;
     }
 
-    // =========================================================
-    // HOÀN TIỀN (Refund khi đơn bị hủy/tranh chấp)
-    // =========================================================
+    /** Đơn bị hủy: trả tiền tạm giữ về ví người mua. */
+    public function refund_order($buyer_id, $order_id) {
+        $receipt = $this->take_receipt($order_id, 'failed', 'Đơn hàng #' . $order_id . ' đã hủy, tiền tạm giữ trả lại người mua');
+        if (!$receipt) {
+            return FALSE;
+        }
+        $amount       = (float) $receipt['amount'];
+        $buyer_wallet = $this->get_or_create_wallet($buyer_id);
+        $this->change_wallet($receipt['wallet_id'], 0, -$amount);
+        $this->change_wallet($buyer_wallet['id'], $amount, 0);
 
-    /**
-     * Hoàn tiền về ví buyer khi đơn bị hủy
-     */
-    public function refund_order($buyer_id, $seller_id, $order_id, $amount) {
-        $buyer_wallet  = $this->get_or_create_wallet($buyer_id);
-        $seller_wallet = $this->get_or_create_wallet($seller_id);
-        
-        $this->db->trans_start();
-        
-        // 1. Trừ holding_balance seller
-        $this->db->set('holding_balance', 'GREATEST(holding_balance - ' . (float)$amount . ', 0)', FALSE);
-        $this->db->where('id', $seller_wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // 2. Cộng lại balance buyer
-        $this->db->set('balance', 'balance + ' . (float)$amount, FALSE);
-        $this->db->where('id', $buyer_wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // 3. Ghi lịch sử hoàn tiền
         $this->db->insert('hcmuepay_transactions', [
             'wallet_id'   => $buyer_wallet['id'],
             'order_id'    => $order_id,
@@ -196,9 +202,38 @@ class Wallet_model extends CI_Model {
             'status'      => 'completed',
             'description' => 'Hoàn tiền đơn hàng #' . $order_id,
         ]);
-        
-        $this->db->trans_complete();
-        return $this->db->trans_status();
+        return TRUE;
+    }
+
+    /** Lấy biên lai tạm giữ của đơn và đánh dấu đã dùng. Trả về NULL nếu không còn biên lai. */
+    private function take_receipt($order_id, $new_status, $description) {
+        $receipt = $this->db->query(
+            "SELECT * FROM hcmuepay_transactions
+             WHERE order_id = ? AND type = 'receive' AND status = 'pending'
+             ORDER BY id LIMIT 1 FOR UPDATE",
+            [(int) $order_id]
+        )->row_array();
+        if (!$receipt) {
+            log_message('error', 'Wallet: đơn #' . (int) $order_id . ' không còn tiền tạm giữ để xử lý.');
+            return NULL;
+        }
+        $this->db->where('id', $receipt['id'])
+                 ->update('hcmuepay_transactions', ['status' => $new_status, 'description' => $description]);
+        return $receipt;
+    }
+
+    private function change_wallet($wallet_id, $balance_delta, $holding_delta) {
+        return $this->db->query(
+            'UPDATE hcmuepay_wallets SET balance = balance + ?, holding_balance = holding_balance + ? WHERE id = ?',
+            [(float) $balance_delta, (float) $holding_delta, (int) $wallet_id]
+        );
+    }
+
+    /** Số tiền người mua đã thật sự trả bằng ví cho đơn này (dùng khi đảo ngược phán quyết). */
+    public function get_paid_amount($order_id) {
+        $row = $this->db->select('amount')->where('order_id', (int) $order_id)->where('type', 'payment')
+                        ->order_by('id', 'ASC')->limit(1)->get('hcmuepay_transactions')->row_array();
+        return $row ? abs((float) $row['amount']) : 0.0;
     }
 
     // =========================================================
@@ -236,17 +271,17 @@ class Wallet_model extends CI_Model {
     public function create_withdraw_request($user_id, $data) {
         $wallet = $this->get_or_create_wallet($user_id);
         $amount = (float)$data['amount'];
-        
-        if ($wallet['balance'] < $amount) {
+
+        $this->db->trans_start();
+
+        // Kiểm tra và trừ số dư trong CÙNG một câu lệnh. Nếu kiểm tra trước rồi mới trừ, gửi hai yêu cầu
+        // cùng lúc thì cả hai đều thấy "đủ tiền" và rút được gấp đôi.
+        $this->db->query('UPDATE hcmuepay_wallets SET balance = balance - ? WHERE id = ? AND balance >= ?',
+                         [$amount, (int) $wallet['id'], $amount]);
+        if ($this->db->affected_rows() !== 1) {
+            $this->db->trans_rollback();
             return 'Số dư không đủ để rút!';
         }
-        
-        $this->db->trans_start();
-        
-        // Trừ balance ngay (giữ chỗ)
-        $this->db->set('balance', 'balance - ' . $amount, FALSE);
-        $this->db->where('id', $wallet['id']);
-        $this->db->update('hcmuepay_wallets');
         
         // Tạo yêu cầu
         $this->db->insert('hcmuepay_withdraw_requests', [
@@ -306,41 +341,36 @@ class Wallet_model extends CI_Model {
     }
 
     /**
-     * Admin: Duyệt yêu cầu rút tiền
+     * Admin: Duyệt yêu cầu rút tiền. Chỉ yêu cầu còn 'pending' mới duyệt được,
+     * nếu không thì một yêu cầu đã từ chối (đã hoàn tiền) vẫn có thể bị duyệt chi thêm lần nữa.
      */
     public function approve_withdrawal($id) {
-        $this->db->where('id', $id);
-        return $this->db->update('hcmuepay_withdraw_requests', [
+        $this->db->where('id', $id)->where('status', 'pending');
+        $this->db->update('hcmuepay_withdraw_requests', [
             'status'       => 'approved',
             'processed_at' => date('Y-m-d H:i:s'),
         ]);
+        return $this->db->affected_rows() === 1;
     }
 
     /**
      * Admin: Từ chối yêu cầu rút tiền (hoàn lại balance)
      */
     public function reject_withdrawal($id, $note = '') {
-        $req = $this->db->where('id', $id)->get('hcmuepay_withdraw_requests')->row_array();
-        if (!$req || $req['status'] !== 'pending') return FALSE;
-        
-        $this->db->trans_start();
-        
-        // Hoàn balance
-        $wallet = $this->get_or_create_wallet($req['user_id']);
-        $this->db->set('balance', 'balance + ' . (float)$req['amount'], FALSE);
-        $this->db->where('id', $wallet['id']);
-        $this->db->update('hcmuepay_wallets');
-        
-        // Cập nhật trạng thái
-        $this->db->where('id', $id);
+        $this->db->trans_begin();
+        $this->db->where('id', $id)->where('status', 'pending');
         $this->db->update('hcmuepay_withdraw_requests', [
             'status'       => 'rejected',
             'admin_note'   => $note,
             'processed_at' => date('Y-m-d H:i:s'),
         ]);
-        
-        $this->db->trans_complete();
-        return $this->db->trans_status();
+        $ok = $this->db->affected_rows() === 1;
+        if ($ok) {
+            $req    = $this->db->where('id', $id)->get('hcmuepay_withdraw_requests')->row_array();
+            $wallet = $this->get_or_create_wallet($req['user_id']);
+            $ok     = $this->change_wallet($wallet['id'], (float) $req['amount'], 0);
+        }
+        return $this->finish_transaction($ok);
     }
 
     /**

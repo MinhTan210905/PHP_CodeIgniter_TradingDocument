@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
     `seller_id`      INT NOT NULL,
     `buyer_id`       INT NOT NULL,
     `quantity`       INT NOT NULL DEFAULT 1,
+    `unit_price`     DECIMAL(10,2) DEFAULT NULL COMMENT 'Giá 1 cuốn đã chốt lúc đặt, không đổi theo bài đăng',
     `note`           TEXT COMMENT 'Ghi chú của người mua',
     `status`         ENUM('pending','confirmed','processing','delivering','completed','disputed','rejected','cancelled') NOT NULL DEFAULT 'pending',
     `reject_reason`  TEXT COMMENT 'Lý do từ chối / tranh chấp',
@@ -197,6 +198,21 @@ CREATE TABLE IF NOT EXISTS `hcmuepay_transactions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
+-- LỆNH NẠP TIỀN PAYOS (mỗi mã chỉ cộng tiền đúng 1 lần, cho đúng 1 người)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `hcmuepay_deposits` (
+    `id`           INT AUTO_INCREMENT PRIMARY KEY,
+    `user_id`      INT NOT NULL,
+    `order_code`   BIGINT UNSIGNED NOT NULL COMMENT 'orderCode gửi cho PayOS',
+    `amount`       DECIMAL(15,2) NOT NULL,
+    `status`       ENUM('pending','completed') NOT NULL DEFAULT 'pending',
+    `created_at`   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `completed_at` DATETIME NULL,
+    UNIQUE KEY `unique_order_code` (`order_code`),
+    FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
 -- YÊU CẦU RÚT TIỀN
 -- ============================================================
 CREATE TABLE IF NOT EXISTS `hcmuepay_withdraw_requests` (
@@ -262,6 +278,18 @@ CREATE TABLE IF NOT EXISTS `user_reports` (
     FOREIGN KEY (`reporter_id`)      REFERENCES `users`(`id`)   ON DELETE CASCADE,
     FOREIGN KEY (`reported_user_id`) REFERENCES `users`(`id`)   ON DELETE CASCADE,
     FOREIGN KEY (`order_id`)         REFERENCES `orders`(`id`)  ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- GIỚI HẠN SỐ LẦN THỬ (chống dò mật khẩu, dò OTP, spam)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `security_attempts` (
+    `id`         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `bucket`     VARCHAR(40) NOT NULL COMMENT 'Loại thao tác: login, otp_mail, handover...',
+    `who`        CHAR(64) NOT NULL COMMENT 'SHA-256 của email / IP / id',
+    `created_at` INT UNSIGNED NOT NULL COMMENT 'Unix time',
+    INDEX `idx_lookup` (`bucket`, `who`, `created_at`),
+    INDEX `idx_cleanup` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================

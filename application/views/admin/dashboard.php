@@ -179,7 +179,7 @@
                                 <span><?= htmlspecialchars($p['full_name'] ?: $p['username']) ?></span>
                             </div>
                         </td>
-                        <td class="text-muted"><?= $p['category_name'] ?></td>
+                        <td class="text-muted"><?= htmlspecialchars($p['category_name']) ?></td>
                         <td class="text-danger fw-bold"><?= number_format($p['price'],0,',','.') ?>đ</td>
                         <td class="text-muted" style="font-size:0.77rem;">
                             <i class="far fa-clock me-1"></i><?= date('d/m/Y H:i', strtotime($p['created_at'])) ?>
@@ -187,14 +187,14 @@
                         <td class="text-center">
                             <div class="d-flex gap-2 justify-content-center">
                                 <!-- Nút Duyệt -->
-                                <a href="<?= site_url('admin/approve_post/'.$p['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/approve_post/'.$p['id']) ?>"
                                    class="btn btn-sm fw-bold"
                                    style="background:#D1FAE5;color:#065F46;border-radius:8px;font-size:0.8rem;padding:5px 14px;"
                                    onclick="return confirm('Duyệt và đăng bài này lên trang chủ?');">
                                     <i class="fas fa-check me-1"></i> Duyệt
                                 </a>
                                 <!-- Nút Từ chối -->
-                                <a href="<?= site_url('admin/reject_post/'.$p['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/reject_post/'.$p['id']) ?>"
                                    class="btn btn-sm fw-bold"
                                    style="background:#FEE2E2;color:#991B1B;border-radius:8px;font-size:0.8rem;padding:5px 14px;"
                                    onclick="return confirm('Từ chối và xóa bài này?');">
@@ -274,7 +274,7 @@
                                    style="font-size:0.75rem;padding:4px 10px;" title="Chỉnh sửa">
                                     <i class="fas fa-pen"></i>
                                 </a>
-                                <a href="<?= site_url('admin/delete_post/'.$p['id']) ?>"
+                                <a data-method="post" href="<?= site_url('admin/delete_post/'.$p['id']) ?>"
                                    class="btn btn-sm btn-outline-danger rounded-2"
                                    onclick="return confirm('Xóa bài đăng này?');"
                                    style="font-size:0.75rem;padding:4px 10px;">

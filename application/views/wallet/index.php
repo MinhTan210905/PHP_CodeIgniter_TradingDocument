@@ -283,7 +283,7 @@
                                         <?= number_format($wd['amount'], 0, ',', '.') ?>đ
                                     </div>
                                     <div class="text-muted" style="font-size:0.7rem;">
-                                        <?= $wd['bank_name'] ?> • <?= $wd['account_number'] ?>
+                                        <?= htmlspecialchars($wd['bank_name']) ?> • <?= htmlspecialchars($wd['account_number']) ?>
                                     </div>
                                     <div class="text-muted" style="font-size:0.65rem;">
                                         <?= date('d/m/Y H:i', strtotime($wd['created_at'])) ?>

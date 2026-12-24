@@ -4,14 +4,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 class Ai_moderation_model extends CI_Model {
 
     // Chuyển sang sử dụng Google Gemini API (gemini-3.5-flash) - cực nhanh và hiểu tiếng Việt cực đỉnh
-    private $api_url_base = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=";
+    private $api_url_base = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent";
     private $api_key = "";
 
     public function __construct() {
         parent::__construct();
         $this->load->database();
         // Lấy GEMINI_API_KEY từ file .env (nếu không có thì dùng biến môi trường chung)
-        $this->api_key = getenv('GEMINI_API_KEY') ?: (isset($_ENV['GEMINI_API_KEY']) ? $_ENV['GEMINI_API_KEY'] : '');
+        $this->api_key = env_value('GEMINI_API_KEY');
     }
 
     public function analyze_text($text) {
@@ -49,7 +49,7 @@ class Ai_moderation_model extends CI_Model {
 
         $prompt = "Bạn là hệ thống kiểm duyệt nội dung ẩn danh của một ứng dụng trao đổi sách cho sinh viên Đại học Sư Phạm (HCMUE). Hãy phân tích đoạn văn bản sau đây xem có chứa từ ngữ thô tục, chửi thề, kích động, quấy rối, xúc phạm, hoặc ngôn từ độc hại (toxic) theo ngôn ngữ mạng / Gen Z của Việt Nam hay không.\n\nĐoạn văn bản: \"" . $text . "\"\n\nTrả lời CHỈ BẰNG một chuỗi JSON duy nhất, không kèm markdown, không kèm giải thích, có định dạng sau:\n{\"is_toxic\": true/false, \"confidence\": 0.0->1.0}";
 
-        $payload = json_encode([
+        $payload = [
             'contents' => [
                 [
                     'parts' => [
@@ -62,33 +62,19 @@ class Ai_moderation_model extends CI_Model {
                 'maxOutputTokens' => 800,
                 'responseMimeType' => 'application/json'
             ]
-        ]);
+        ];
 
-        $url = $this->api_url_base . $this->api_url_clean_token($this->api_key);
-        $ch = curl_init($url);
+        // Khóa gửi trong header chứ không gắn vào URL, vì URL hay bị ghi vào file log
+        $res = http_json('POST', $this->api_url_base, ['x-goog-api-key: ' . $this->api_key], $payload, 10);
+        $http_code = $res['status'];
 
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            "Content-Type: application/json"
-        ]);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
-
-        $response = curl_exec($ch);
-        $err = curl_error($ch);
-        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($err) {
-            log_message('error', 'AI Moderation cURL Error: ' . $err);
-            $fallback_res['error'] = 'cURL Error: ' . $err;
+        if ($res['error'] !== '') {
+            log_message('error', 'AI Moderation cURL Error: ' . $res['error']);
+            $fallback_res['error'] = 'cURL Error: ' . $res['error'];
             return $fallback_res;
         }
 
-        $result = json_decode($response, true);
+        $result = $res['data'];
 
         if (isset($result['error'])) {
             $err_msg = isset($result['error']['message']) ? $result['error']['message'] : 'Unknown error';
@@ -137,9 +123,6 @@ class Ai_moderation_model extends CI_Model {
         ];
     }
 
-    private function api_url_clean_token($token) {
-        return trim(str_replace(['"', "'"], '', $token));
-    }
 
     private function local_toxic_filter($text) {
         $text = mb_strtolower($text, 'UTF-8');

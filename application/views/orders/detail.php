@@ -115,13 +115,13 @@ $cur_step = $timeline[$order['status']] ?? 1;
                     </div>
                     <div>
                         <div class="fw-bold" style="font-size:0.9rem;"><?= htmlspecialchars($order['seller_name']) ?></div>
-                        <div class="text-muted" style="font-size:0.78rem;">@<?= $order['seller_username'] ?></div>
+                        <div class="text-muted" style="font-size:0.78rem;">@<?= htmlspecialchars($order['seller_username']) ?></div>
                     </div>
                 </div>
                 <?php if ($is_buyer && $order['seller_phone']): ?>
                     <div class="mt-2" style="font-size:0.82rem;">
                         <i class="fas fa-phone me-1" style="color:var(--hcmue-blue);"></i>
-                        <a href="tel:<?= $order['seller_phone'] ?>" style="color:var(--hcmue-blue);font-weight:600;"><?= $order['seller_phone'] ?></a>
+                        <a href="tel:<?= htmlspecialchars($order['seller_phone']) ?>" style="color:var(--hcmue-blue);font-weight:600;"><?= htmlspecialchars($order['seller_phone']) ?></a>
                     </div>
                 <?php endif; ?>
             </div>
@@ -135,7 +135,7 @@ $cur_step = $timeline[$order['status']] ?? 1;
                     </div>
                     <div>
                         <div class="fw-bold" style="font-size:0.9rem;"><?= htmlspecialchars($order['buyer_name']) ?></div>
-                        <div class="text-muted" style="font-size:0.78rem;">@<?= $order['buyer_username'] ?></div>
+                        <div class="text-muted" style="font-size:0.78rem;">@<?= htmlspecialchars($order['buyer_username']) ?></div>
                     </div>
                 </div>
             </div>
@@ -166,14 +166,14 @@ $cur_step = $timeline[$order['status']] ?? 1;
                 $seller_avatar = base_url($order['seller_avatar']);
             }
             ?>
-            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $order['seller_id'] ?>, '<?= htmlspecialchars($order['seller_name'], ENT_QUOTES) ?>', '<?= $seller_avatar ?>')"
+            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $order['seller_id'] ?>, <?= js_arg($order['seller_name']) ?>, <?= js_arg($seller_avatar) ?>)"
                class="btn btn-outline-primary rounded-3">
                 <i class="fas fa-comment-dots me-1"></i>Nhắn tin người bán
             </a>
 
             <!-- Hành động Pending -->
             <?php if ($order['status'] === 'pending'): ?>
-                <a href="<?= site_url('orders/cancel/' . $order['id']) ?>" 
+                <a data-method="post" href="<?= site_url('orders/cancel/' . $order['id']) ?>" 
                    class="btn btn-outline-danger rounded-3 fw-semibold"
                    onclick="return confirm('Hủy yêu cầu mua này?');">
                     <i class="fas fa-times-circle me-1"></i>Hủy yêu cầu
@@ -216,14 +216,14 @@ $cur_step = $timeline[$order['status']] ?? 1;
                 $buyer_avatar = base_url($order['buyer_avatar']);
             }
             ?>
-            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $order['buyer_id'] ?>, '<?= htmlspecialchars($order['buyer_name'], ENT_QUOTES) ?>', '<?= $buyer_avatar ?>')"
+            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $order['buyer_id'] ?>, <?= js_arg($order['buyer_name']) ?>, <?= js_arg($buyer_avatar) ?>)"
                class="btn btn-outline-primary rounded-3">
                 <i class="fas fa-comment-dots me-1"></i>Nhắn tin người mua
             </a>
 
             <!-- Hành động Pending -->
             <?php if ($order['status'] === 'pending'): ?>
-                <a href="<?= site_url('orders/confirm/' . $order['id']) ?>"
+                <a data-method="post" href="<?= site_url('orders/confirm/' . $order['id']) ?>"
                    class="btn btn-success rounded-3 fw-bold"
                    onclick="return confirm('Xác nhận đơn hàng này?');">
                     <i class="fas fa-check-circle me-1"></i>Xác nhận đơn
@@ -240,7 +240,7 @@ $cur_step = $timeline[$order['status']] ?? 1;
                         data-bs-toggle="modal" data-bs-target="#qrScanModal">
                     <i class="fas fa-qrcode me-1"></i>Quét QR / Nhập OTP giao hàng
                 </button>
-                <a href="<?= site_url('orders/cancel/' . $order['id']) ?>"
+                <a data-method="post" href="<?= site_url('orders/cancel/' . $order['id']) ?>"
                    class="btn btn-outline-danger rounded-3 fw-semibold"
                    onclick="return confirm('Bạn chắc chắn muốn hủy đơn hàng này chứ? (Tiền sẽ hoàn lại cho người mua nếu có)');">
                     <i class="fas fa-ban me-1"></i>Hủy đơn
@@ -249,7 +249,7 @@ $cur_step = $timeline[$order['status']] ?? 1;
 
             <!-- Hành động Confirmed -->
             <?php if ($order['status'] === 'confirmed'): ?>
-                <a href="<?= site_url('orders/cancel/' . $order['id']) ?>"
+                <a data-method="post" href="<?= site_url('orders/cancel/' . $order['id']) ?>"
                    class="btn btn-outline-danger rounded-3 fw-semibold"
                    onclick="return confirm('Bạn chắc chắn muốn hủy đơn hàng đã chốt này chứ?');">
                     <i class="fas fa-ban me-1"></i>Hủy đơn
@@ -336,7 +336,8 @@ $cur_step = $timeline[$order['status']] ?? 1;
     </div>
 </div>
 
-<!-- Modal Hiển thị QR cho Người Mua -->
+<!-- Modal Hiển thị QR cho Người Mua. Chỉ in ra cho người mua: người bán xem được mã này là lấy tiền mà không cần giao sách -->
+<?php if ($is_buyer): ?>
 <div class="modal fade" id="buyerQrModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 rounded-4 shadow">
@@ -366,6 +367,8 @@ $cur_step = $timeline[$order['status']] ?? 1;
         </div>
     </div>
 </div>
+
+<?php endif; ?>
 
 <!-- Modal Quét QR / Nhập OTP cho Người Bán -->
 <div class="modal fade" id="qrScanModal" tabindex="-1" data-bs-backdrop="static">
@@ -415,7 +418,7 @@ $cur_step = $timeline[$order['status']] ?? 1;
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
 <script>
     document.addEventListener("DOMContentLoaded", function() {
         <?php if ($is_buyer && $order['status'] === 'processing' && !empty($order['qr_token'])): ?>
@@ -537,11 +540,7 @@ $cur_step = $timeline[$order['status']] ?? 1;
                 html5QrcodeScanner = null;
             }
 
-            fetch('<?= site_url("orders/verify_handover") ?>', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({ code: code })
-            })
+            postForm('<?= site_url("orders/verify_handover") ?>', { order_id: <?= (int) $order['id'] ?>, code: code })
             .then(function(response) {
                 if (!response.ok) {
                     throw new Error('HTTP ' + response.status);
@@ -664,9 +663,9 @@ $cur_step = $timeline[$order['status']] ?? 1;
     var ORDER_ID = <?= (int)$order['id'] ?>;
     var ME       = <?= (int)$this->session->userdata('user_id') ?>;
 
-    if (typeof globalPusher === 'undefined' || !globalPusher || !ME) return;
+    if (typeof myPusherChannel === 'undefined' || !myPusherChannel || !ME) return;
 
-    var myChannel = globalPusher.subscribe('user-' + ME);
+    var myChannel = myPusherChannel;
 
     myChannel.bind('order-event', function(data) {
         if (!data || parseInt(data.order_id) !== ORDER_ID) return;

@@ -144,7 +144,7 @@
             <div class="col-md-7 p-4 d-flex flex-column">
                 <!-- Status + Category -->
                 <div class="d-flex gap-2 mb-3 flex-wrap">
-                    <span class="badge-cat"><i class="fas fa-tag"></i> <?= $post['category_name'] ?></span>
+                    <span class="badge-cat"><i class="fas fa-tag"></i> <?= htmlspecialchars($post['category_name']) ?></span>
                     <?php if($post['status'] === 'available'): ?>
                         <span class="status-badge-avail"><i class="fas fa-circle" style="font-size:6px;"></i> Còn <?= $post['quantity'] ?> cuốn</span>
                     <?php else: ?>
@@ -204,7 +204,7 @@
                         <?php if ($post['phone_visible'] && $post['phone']): ?>
                             <div class="mt-1" style="font-size:0.82rem;color:var(--primary);">
                                 <i class="fas fa-phone me-1"></i>
-                                <a href="tel:<?= $post['phone'] ?>" style="color:var(--primary);font-weight:600;"><?= $post['phone'] ?></a>
+                                <a href="tel:<?= htmlspecialchars($post['phone']) ?>" style="color:var(--primary);font-weight:600;"><?= htmlspecialchars($post['phone']) ?></a>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -243,12 +243,12 @@
                                 $seller_avatar = base_url($post['avatar']);
                             }
                             ?>
-                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= $post['seller_id'] ?>, '<?= htmlspecialchars($post['full_name'] ?: $post['username'], ENT_QUOTES) ?>', '<?= $seller_avatar ?>')"
+                            <a href="javascript:void(0)" onclick="window.openDirectChat(<?= (int) $post['seller_id'] ?>, <?= js_arg($post['full_name'] ?: $post['username']) ?>, <?= js_arg($seller_avatar) ?>)"
                                class="btn btn-outline-secondary py-2" title="Nhắn tin hỏi thêm">
                                 <i class="fas fa-comment-dots"></i>
                             </a>
                             <?php if ($post['phone_visible'] && $post['phone']): ?>
-                                <a href="tel:<?= $post['phone'] ?>" class="btn btn-outline-success py-2" title="Gọi điện">
+                                <a href="tel:<?= htmlspecialchars($post['phone']) ?>" class="btn btn-outline-success py-2" title="Gọi điện">
                                     <i class="fas fa-phone"></i>
                                 </a>
                             <?php endif; ?>
@@ -272,13 +272,13 @@
                             <i class="fas fa-edit me-1"></i>Chỉnh sửa thông tin
                         </a>
                         <?php if ($post['status'] === 'available'): ?>
-                            <a href="<?= site_url('trade/update_status/' . $post['id']) ?>"
+                            <a data-method="post" href="<?= site_url('trade/update_status/' . $post['id']) ?>"
                                class="btn btn-outline-success py-2 fw-bold"
                                onclick="return confirm('Đánh dấu Đã Pass (hết hàng)?');">
                                 <i class="fas fa-check-circle me-1"></i>Đã Pass
                             </a>
                         <?php endif; ?>
-                        <a href="<?= site_url('trade/delete/' . $post['id']) ?>"
+                        <a data-method="post" href="<?= site_url('trade/delete/' . $post['id']) ?>"
                            class="btn btn-outline-danger py-2"
                            onclick="return confirm('Xóa bài này?');"><i class="fas fa-trash"></i>
                         </a>

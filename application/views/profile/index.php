@@ -25,7 +25,7 @@
                     <h2 style="font-size:1.45rem;font-weight:800;color:var(--text-dark);margin:0;letter-spacing:-0.5px;">
                         <?= htmlspecialchars($user['full_name']) ?>
                     </h2>
-                    <span class="text-muted" style="font-size:0.85rem;">@<?= $user['username'] ?></span>
+                    <span class="text-muted" style="font-size:0.85rem;">@<?= htmlspecialchars($user['username']) ?></span>
                     <?php if ($user['role'] === 'admin'): ?>
                         <span class="ms-2" style="background:var(--accent-pale);color:var(--accent-dark);font-size:0.72rem;font-weight:700;padding:2px 10px;border-radius:20px;">ADMIN</span>
                     <?php endif; ?>
@@ -90,7 +90,7 @@
 
                 <!-- Toggle ẩn/hiện SĐT -->
                 <label class="form-label text-muted small fw-bold mb-1">Chế độ hiển thị SĐT</label>
-                <a href="<?= site_url('profile/toggle_phone') ?>"
+                <a data-method="post" href="<?= site_url('profile/toggle_phone') ?>"
                    class="btn w-100 py-2 fw-bold mb-4"
                    style="font-size:0.8rem;border-radius:10px;
                           background:<?= $user['phone_visible'] ? '#D1FAE5' : '#F3F4F6' ?>;
@@ -206,7 +206,7 @@
                                             <?= htmlspecialchars(mb_strimwidth($p['title'], 0, 50, '...')) ?>
                                         </a>
                                     </td>
-                                    <td class="text-muted"><?= $p['category_name'] ?></td>
+                                    <td class="text-muted"><?= htmlspecialchars($p['category_name']) ?></td>
                                     <td class="text-danger fw-bold"><?= number_format($p['price'],0,',','.') ?>đ</td>
                                     <td>
                                         <?php if ($p['status']==='available'): ?>
@@ -234,21 +234,21 @@
                                                 <i class="fas fa-edit"></i>
                                             </a>
                                             <?php if ($p['status']==='available'): ?>
-                                                <a href="<?= site_url('trade/update_status/'.$p['id'].'/sold') ?>"
+                                                <a data-method="post" href="<?= site_url('trade/update_status/'.$p['id'].'/sold') ?>"
                                                    class="btn btn-sm btn-outline-success rounded-2"
                                                    onclick="return confirm('Đánh dấu Đã Pass?');"
                                                    title="Đã Pass" style="font-size:0.75rem;padding:3px 8px;">
                                                     <i class="fas fa-check"></i>
                                                 </a>
                                             <?php elseif ($p['status']==='sold'): ?>
-                                                <a href="<?= site_url('trade/update_status/'.$p['id'].'/available') ?>"
+                                                <a data-method="post" href="<?= site_url('trade/update_status/'.$p['id'].'/available') ?>"
                                                    class="btn btn-sm btn-outline-primary rounded-2"
                                                    onclick="return confirm('Khôi phục trạng thái Còn sách để bán tiếp?');"
                                                    title="Bán tiếp" style="font-size:0.75rem;padding:3px 8px;">
                                                     <i class="fas fa-undo"></i>
                                                 </a>
                                             <?php endif; ?>
-                                            <a href="<?= site_url('trade/delete/'.$p['id']) ?>"
+                                            <a data-method="post" href="<?= site_url('trade/delete/'.$p['id']) ?>"
                                                class="btn btn-sm btn-outline-danger rounded-2"
                                                onclick="return confirm('Xóa bài này?');"
                                                title="Xóa" style="font-size:0.75rem;padding:3px 8px;">
